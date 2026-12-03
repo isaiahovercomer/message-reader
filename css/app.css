@@ -159,3 +159,28 @@ body.standalone { display: block; }
   .d-pt, .d-sec { break-after: avoid-page; break-inside: avoid-page; }
   .d-p { widows: 2; orphans: 2; }
 }
+
+/* ---- 三種顏色（照逐字稿生成器：綱要黑、經文暗紅、其他敘述深藍 #1F3A68） ---- */
+:root { --prose: #1F3A68; }
+:root[data-theme="sepia"] { --prose: #24375C; }
+:root[data-theme="night"] { --prose: #9FB9E6; }
+.doc .d-p, .doc .d-text { color: var(--prose); }
+.doc .d-p .vr, .doc .d-text .vr { color: var(--verse); }
+/* 綱目附經文：一節一行，暗紅、字小一點，縮排跟著上面那一點（生成器 .d-verses） */
+.d-verses { white-space: pre-wrap; font-size: .88em; color: var(--verse); margin: 2px 0 6px; text-align: left; }
+.d-verses .vr, .d-verses span { color: var(--verse); }
+.d-verses.l1 { padding-left: 2.3em; } .d-verses.l2 { padding-left: 3em; } .d-verses.l3 { padding-left: 4em; } .d-verses.l4 { padding-left: 5em; } .d-verses.l5 { padding-left: 6em; }
+.doc[data-mode="message"] .d-verses { padding-left: 2em; }
+/* 中文兩端對齊時，只在字和字之間平均分配，不把一行拉得太散 */
+.doc .d-p, .doc .d-text, .doc .d-pt .pt-body { text-justify: inter-character; }
+@media print { .doc .d-p, .doc .d-text { color: #1F3A68; } .d-verses { color: #c00000; font-size: 10.56pt; } }
+.versenote { margin: -4px 4px 10px; }
+.versenote[hidden] { display: none; }
+/* 輸出與分享按鈕列 */
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.actions button { flex: 1 1 calc(33.3% - 6px); min-height: 44px; border: 1px solid var(--line); background: var(--card); border-radius: 10px; font-weight: 600; font-size: 15px; cursor: pointer; color: var(--fg); }
+.actions button:hover, .actions button:focus-visible { border-color: var(--accent); color: var(--accent); }
+.actions button.line { background: #06C755; border-color: #06C755; color: #fff; }
+@media (min-width: 720px) { .actions button { flex: 1 1 0; } }
+@page { size: A4; margin: 20mm 27mm; }
+@media print { .actions, .versenote { display: none !important; } }

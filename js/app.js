@@ -5,6 +5,9 @@ import { detectMode, guessTitle, buildBlocks, blocksToPlain } from './build.js';
 import { renderBlocks } from './render.js';
 import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
 import { mountOutlineNav } from './outline-nav.js';
+import { attachVerses } from './verses.js';
+import { buildDocx, downloadOrShare } from './export.js';
+import { shareLink, shareText, lineShareUrl, unpackDoc } from './share.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main');
@@ -21,7 +24,8 @@ const saveLibrary = list => LS.set(LIB, list);
 const findDoc = id => library().find(d => d.id === id);
 function putDoc(doc) {
   const list = library().filter(d => d.id !== doc.id);
-  list.unshift(doc);
+  const { _link, ...clean } = doc;
+  list.unshift(clean);
   if (!saveLibrary(list.slice(0, 200))) {
     // 空間滿了：拿掉最舊的再試
     let l = list; while (l.length > 1 && !saveLibrary(l)) l = l.slice(0, -1);
@@ -29,7 +33,7 @@ function putDoc(doc) {
 }
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
-const prefs = Object.assign({ size: 19, font: 'serif', script: 't', theme: 'paper', wording: true, lh: 1.85 }, LS.get(PREF, {}));
+const prefs = Object.assign({ size: 19, font: 'serif', script: 't', theme: 'paper', wording: true, lh: 1.85, verses: true }, LS.get(PREF, {}));
 const savePrefs = () => LS.set(PREF, prefs);
 function applyPrefs() {
   const r = document.documentElement;
@@ -65,6 +69,7 @@ function download(name, text, type = 'text/plain;charset=utf-8') {
 const safeName = s => String(s || '信息').replace(/[\\/:*?"<>|#&'%]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || '信息';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const showTitle = t => (prefs.wording ? ministryWording(String(t || '')).text : String(t || ''));
+const isAppleMobile = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
 
 /* ---------- 路由：?doc=ID 讀書架上的一篇；?url=網址 直接讀網頁；其他＝首頁 ---------- */
@@ -204,6 +209,23 @@ async function finishImport(r, { source = '', url = '', keepUrl = false } = {}) 
   openDoc(doc.id, { push: !keepUrl, keepUrl });
 }
 
+/* 別人分享的連結（?z=）：解開放進自己的書架再顯示；同一篇不重複存 */
+async function openShared(z) {
+  try {
+    const d = await unpackDoc(z);
+    const same = library().find(x => x.text === d.text);
+    if (same) return openDoc(same.id, { keepUrl: true });
+    const doc = { id: newId(), title: d.title || '分享的信息', kind: '分享連結', source: '別人分享的連結', url: '', mode: d.mode === 'outline' ? 'outline' : 'message', text: d.text, created: Date.now(), updated: Date.now() };
+    putDoc(doc);
+    openDoc(doc.id, { keepUrl: true });
+  } catch (e) {
+    console.error(e);
+    history.replaceState(null, '', location.pathname);
+    showHome();
+    alert('這個分享連結打不開（可能被截斷了）。請對方重新複製一次連結。');
+  }
+}
+
 /* ================= 閱讀頁 ================= */
 let cleanupNav = () => {};
 async function openDoc(id, { push = false, keepUrl = false } = {}) {
@@ -220,10 +242,20 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
       <span class="chip">${doc.mode === 'outline' ? '綱目' : '信息'}</span>
       <span class="chip muted-chip">${esc(doc.kind || '')}</span>
     </div>
+    <div class="actions" role="toolbar" aria-label="輸出與分享">
+      <button type="button" data-a="copy">複製文字</button>
+      <button type="button" data-a="copylink">複製網址</button>
+      <button type="button" data-a="line" class="line">分享到 LINE</button>
+      <button type="button" data-a="txt">存 TXT</button>
+      <button type="button" data-a="docx">存 Word</button>
+      <button type="button" data-a="pdf">存 PDF</button>
+    </div>
+    <p class="hint versenote" id="versenote" hidden></p>
     <article class="reader-article doc" id="article" lang="zh-Hant"></article>
     <p class="src hint">${doc.url ? `來源：<a href="${esc(doc.url)}" target="_blank" rel="noopener">${esc(doc.url)}</a>` : `來源：${esc(doc.source || doc.kind || '')}`}</p>`;
   paintArticle(doc);
   mountToolbar(doc);
+  doc._link = shareLink(doc).catch(() => ({}));  // 先算好，按分享時不會被瀏覽器擋掉彈出視窗
   if (location.hash) setTimeout(() => { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }, 60);
 }
 
@@ -236,9 +268,43 @@ function convFn() {
   };
 }
 
-function paintArticle(doc) {
-  const art = $('#article');
+/** 文件 blocks；綱目且開了「附經文」時，照生成器在每一點下面附上恢復本經文 */
+const verseCache = new Map();
+async function docBlocks(doc, { withVerses = prefs.verses } = {}) {
   const blocks = buildBlocks(doc.text.split('\n'), doc.mode);
+  if (doc.mode !== 'outline' || !withVerses) return blocks;
+  const key = doc.id + '|' + doc.updated;
+  if (!verseCache.has(key)) verseCache.set(key, attachVerses(blocks).catch(() => blocks));
+  return verseCache.get(key);
+}
+
+let paintSeq = 0;
+function paintArticle(doc) {
+  const seq = ++paintSeq;
+  const blocks = buildBlocks(doc.text.split('\n'), doc.mode);
+  drawBlocks(doc, blocks);
+  if (doc.mode === 'outline' && prefs.verses) {
+    const note = $('#versenote');
+    if (note) { note.hidden = false; note.textContent = '正在附上恢復本經文…'; }
+    docBlocks(doc).then(withV => {
+      if (seq !== paintSeq) return;
+      if (withV.added) {
+        const anchor = [...document.querySelectorAll('#article > [data-i]')].find(n => n.getBoundingClientRect().bottom > 70);
+        const anchorText = anchor && anchor.textContent.slice(0, 30);
+        drawBlocks(doc, withV);
+        if (anchorText && window.scrollY > 10) { const again = [...document.querySelectorAll('#article > [data-i]')].find(n => n.textContent.slice(0, 30) === anchorText); if (again) again.scrollIntoView({ block: 'start' }); }
+      }
+      if (note) {
+        if (withV.missed && !withV.added) note.textContent = '經文暫時讀不到（網路或經文資料連不上），稍後重新打開即可。';
+        else note.hidden = true;
+      }
+    });
+  } else { const note = $('#versenote'); if (note) note.hidden = true; }
+  return blocks;
+}
+
+function drawBlocks(doc, blocks) {
+  const art = $('#article');
   art.innerHTML = renderBlocks(blocks, { conv: convFn() });
   art.dataset.mode = doc.mode;
   art.querySelectorAll('.anc').forEach(b => b.addEventListener('click', async e => {
@@ -251,7 +317,6 @@ function paintArticle(doc) {
   document.querySelectorAll('.outline-nav,.onav-fab,.onav-backdrop,.onav-drawer').forEach(n => n.remove());
   document.body.classList.remove('has-onav');
   cleanupNav = mountOutlineNav(art, {}) || (() => {});
-  return blocks;
 }
 
 function mountToolbar(doc) {
@@ -275,15 +340,15 @@ function mountToolbar(doc) {
         <div class="seg"><button type="button" data-mode="outline">綱目</button><button type="button" data-mode="message">信息</button></div></div>
       <div class="sheet-row"><span>行距</span>
         <div class="seg"><button type="button" data-lh="1.6">緊</button><button type="button" data-lh="1.85">中</button><button type="button" data-lh="2.1">鬆</button></div></div>
+      <div class="sheet-row"><span>綱目附經文（恢復本，一節一行）</span>
+        <div class="seg"><button type="button" data-verses="1">附上</button><button type="button" data-verses="0">不附</button></div></div>
       <div class="sheet-row"><span>職事用字（着、裏、甚麼…）</span>
         <div class="seg"><button type="button" data-wording="1">套用</button><button type="button" data-wording="0">照原文</button></div></div>
       <div class="sheet-grid">
         <button type="button" data-a="edit">校對文字</button>
-        <button type="button" data-a="copy">複製全文</button>
-        <button type="button" data-a="txt">下載 TXT</button>
-        <button type="button" data-a="html">下載閱讀頁</button>
-        <button type="button" data-a="print">列印／存成 PDF</button>
-        ${doc.url ? '<button type="button" data-a="share">複製分享連結</button>' : ''}
+        <button type="button" data-a="html">下載閱讀頁（HTML）</button>
+        <button type="button" data-a="print">列印</button>
+        ${navigator.share ? '<button type="button" data-a="share">其他分享方式…</button>' : ''}
         <button type="button" data-a="delete" class="danger">從書架刪除</button>
       </div>
       <button type="button" class="btn sheet-close" data-a="close">關閉</button>
@@ -293,6 +358,7 @@ function mountToolbar(doc) {
     sheet.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === doc.mode));
     sheet.querySelectorAll('[data-lh]').forEach(b => b.classList.toggle('on', +b.dataset.lh === +prefs.lh));
     sheet.querySelectorAll('[data-wording]').forEach(b => b.classList.toggle('on', (b.dataset.wording === '1') === !!prefs.wording));
+    sheet.querySelectorAll('[data-verses]').forEach(b => b.classList.toggle('on', (b.dataset.verses === '1') === !!prefs.verses));
   };
   syncSeg();
   const openSheet = on => { sheet.hidden = !on; bar.querySelector('[data-a="more"]').setAttribute('aria-expanded', String(on)); };
@@ -315,14 +381,43 @@ function mountToolbar(doc) {
       case 'more': openSheet(sheet.hidden); break;
       case 'close': openSheet(false); break;
       case 'edit': openSheet(false); openEditor(doc); break;
-      case 'copy': { const ok = await copyText(blocksToPlain(currentBlocks(doc))); toast(ok ? '已複製全文' : '複製失敗'); openSheet(false); break; }
-      case 'txt': download(safeName(showTitle(doc.title)) + '.txt', blocksToPlain(currentBlocks(doc))); openSheet(false); break;
+      case 'copy': { const ok = await copyText(blocksToPlain(await currentBlocks(doc))); toast(ok ? '已複製全文' : '複製失敗'); break; }
+      case 'txt': await downloadOrShare(new Blob(['\uFEFF' + blocksToPlain(await currentBlocks(doc))], { type: 'text/plain;charset=utf-8' }), safeName(showTitle(doc.title)) + '.txt', 'text/plain;charset=utf-8'); toast('已存成 TXT'); break;
       case 'html': download(safeName(showTitle(doc.title)) + '.html', await standaloneHtml(doc), 'text/html;charset=utf-8'); openSheet(false); break;
       case 'print': openSheet(false); setTimeout(() => window.print(), 100); break;
-      case 'share': {
-        const link = location.origin + location.pathname + '?url=' + encodeURIComponent(doc.url);
-        if (navigator.share) { try { await navigator.share({ title: doc.title, url: link }); break; } catch {} }
-        toast((await copyText(link)) ? '已複製分享連結' : link); openSheet(false); break;
+      case 'share': case 'copylink': case 'line': {
+        openSheet(false);
+        const title = showTitle(doc.title);
+        const r = await (doc._link || (doc._link = shareLink(doc)));
+        if (!r.url) {
+          alert(r.tooLong
+            ? '這一篇內容太長，放不進一個連結（LINE 一則訊息最多 5000 字）。請改用「存 Word」或「存 PDF」，把檔案傳給對方。'
+            : '這個瀏覽器不能產生分享連結，請改用「存 Word」或「存 PDF」。');
+          break;
+        }
+        const text = shareText(title, r.url);
+        if (a === 'line') { window.open(lineShareUrl(text, r.url), '_blank', 'noopener'); break; }
+        if (a === 'share') { try { await navigator.share({ text }); } catch {} break; }
+        toast((await copyText(text)) ? '已複製：標題＋網址' : '複製失敗');
+        break;
+      }
+      case 'docx': {
+        toast('正在產生 Word…');
+        try {
+          const blob = await buildDocx(await currentBlocks(doc), { name: showTitle(doc.title) });
+          await downloadOrShare(blob, safeName(showTitle(doc.title)) + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+          toast('已存成 Word');
+        } catch (e) { alert('Word 匯出失敗：' + e.message); }
+        break;
+      }
+      case 'pdf': {
+        // 用瀏覽器「儲存為 PDF」：文字是真的文字，可以選取、複製、編輯；檔名用文件標題
+        openSheet(false);
+        const old = document.title;
+        document.title = safeName(showTitle(doc.title));
+        toast(isAppleMobile() ? '在列印畫面用兩指放大預覽，再按分享存到「檔案」' : '在列印視窗的「目的地」選「儲存為 PDF」');
+        setTimeout(() => { window.print(); setTimeout(() => { document.title = old; }, 1500); }, 350);
+        break;
       }
       case 'delete':
         if (confirm(`從書架刪除「${doc.title}」？`)) { saveLibrary(library().filter(x => x.id !== doc.id)); location.href = './'; }
@@ -330,20 +425,23 @@ function mountToolbar(doc) {
     }
   };
   bar.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) act(b.dataset.a); });
+  const row = $('.actions');
+  if (row) row.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) act(b.dataset.a); });
   sheet.addEventListener('click', e => {
     if (e.target === sheet) return openSheet(false);
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.a) return act(b.dataset.a);
-    if (b.dataset.mode) { doc.mode = b.dataset.mode; doc.updated = Date.now(); putDoc(doc); paintArticle(doc); $('.reader-head .chip').textContent = doc.mode === 'outline' ? '綱目' : '信息'; }
+    if (b.dataset.mode) { doc.mode = b.dataset.mode; doc.updated = Date.now(); doc._link = null; putDoc(doc); paintArticle(doc); $('.reader-head .chip').textContent = doc.mode === 'outline' ? '綱目' : '信息'; }
     if (b.dataset.lh) { prefs.lh = +b.dataset.lh; savePrefs(); applyPrefs(); }
     if (b.dataset.wording) { prefs.wording = b.dataset.wording === '1'; savePrefs(); paintArticle(doc); }
+    if (b.dataset.verses) { prefs.verses = b.dataset.verses === '1'; savePrefs(); paintArticle(doc); }
     syncSeg();
   });
 }
 
-function currentBlocks(doc) {
+async function currentBlocks(doc) {
   const conv = convFn();
-  return buildBlocks(doc.text.split('\n'), doc.mode).map(b => ({ ...b, label: b.label && conv(b.label), runs: b.runs.map(r => ({ ...r, t: conv(r.t) })) }));
+  return (await docBlocks(doc)).map(b => ({ ...b, label: b.label && conv(b.label), runs: b.runs.map(r => ({ ...r, t: conv(r.t) })) }));
 }
 
 function openEditor(doc) {
@@ -366,7 +464,7 @@ function openEditor(doc) {
     if (x === 'save') {
       doc.text = ta.value.split('\n').map(s => s.replace(/\s+$/, '')).filter(Boolean).join('\n');
       doc.title = guessTitle(doc.text.split('\n'), doc.title);
-      doc.updated = Date.now(); putDoc(doc); box.remove(); paintArticle(doc); toast('已儲存');
+      doc.updated = Date.now(); doc._link = null; putDoc(doc); box.remove(); paintArticle(doc); toast('已儲存');
     }
   });
 }
@@ -374,7 +472,7 @@ function openEditor(doc) {
 /** 下載用的單一 HTML 檔：內含樣式與文章，離線也能看、可以傳給別人 */
 async function standaloneHtml(doc) {
   const css = await Promise.all(['css/app.css'].map(p => fetch(p).then(r => r.text()).catch(() => ''))).then(a => a.join('\n'));
-  const art = renderBlocks(buildBlocks(doc.text.split('\n'), doc.mode), { conv: convFn() });
+  const art = renderBlocks(await docBlocks(doc), { conv: convFn() });
   return `<!doctype html><html lang="zh-Hant" data-theme="${prefs.theme}" data-font="${prefs.font}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(doc.title)}</title>
 <style>${css.replace(/url\(\.\.\/icons\/emblem\.svg\)/g, 'none')}
@@ -416,6 +514,7 @@ if ('serviceWorker' in navigator) {
 /* 路由放在最後：上面的變數（busy、installEvt…）都宣告好了才執行 */
 const q = new URLSearchParams(location.search);
 if (q.get('doc')) openDoc(q.get('doc'));
+else if (q.get('z')) openShared(q.get('z'));
 else if (q.get('url')) importUrl(q.get('url'), { replace: true });
 else showHome();
 

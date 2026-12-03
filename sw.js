@@ -1,13 +1,13 @@
 // 離線快取：網頁本體每次改版換新；OCR 模型、執行檔、字型第一次用到時存起來，之後不再下載
-const VER = '0.1.3';
+const VER = '0.2.0';
 const SHELL = 'mr-shell-' + VER;
 const BIG = 'mr-big-v1';
 const SHELL_FILES = [
   './', 'index.html', 'css/app.css', 'css/outline-nav.css', 'manifest.webmanifest',
-  'js/app.js?v=0.1.3', 'js/version.js', 'js/sources.js', 'js/clean.js', 'js/build.js', 'js/render.js', 'js/ocr.js',
+  'js/app.js?v=0.2.0', 'js/version.js', 'js/sources.js', 'js/clean.js', 'js/build.js', 'js/render.js', 'js/ocr.js', 'js/verses.js', 'js/export.js', 'js/share.js',
   'js/doc.js', 'js/text.js', 'js/books.js', 'js/zh-refs.js', 'js/zh-cap-num.js', 'js/outline-parse.js',
   'js/point-label.js', 'js/verse-color.js', 'js/store.js', 'js/outline-nav.js', 'js/docx-read.js',
-  'vendor/opencc.js', 'vendor/pdfjs/pdf.min.js', 'vendor/pdfjs/pdf.worker.min.js',
+  'vendor/opencc.js', 'vendor/docx.iife.js', 'vendor/pdfjs/pdf.min.js', 'vendor/pdfjs/pdf.worker.min.js',
   'icons/emblem.svg', 'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 self.addEventListener('install', e => {

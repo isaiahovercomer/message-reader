@@ -1,21 +1,38 @@
 // 去掉格式：把 PDF／OCR 的「一行一行」或 TXT／Word／網頁的段落，整理成「一個段落（或一個綱目點）一行」的邏輯行。
 import { ZH_L1_RE } from './zh-cap-num.js';
+import { isVerseLine } from './verses.js';
 
 const CJK = '\\u3400-\\u9fff\\uf900-\\ufaff\\u3000-\\u303f\\uff00-\\uffef';
 const CJK_GAP_RE = new RegExp(`([${CJK}])[ \\t]+(?=[${CJK}])`, 'g');
 
 // PDF 常把字存成康熙部首／相容字（⼀ U+2F00、⼤…），看起來一樣、電腦卻認不得；只把這幾區轉回一般漢字
 const COMPAT_RE = /[\u2E80-\u2FDF\uF900-\uFAFF]/g;
-/** 一行文字的基本清理：部首相容字、控制字元、零寬字元、軟連字號、中文字之間多餘的空白 */
-export function normalizeLine(s) {
+// 先變成「乾淨的純文字」再排版：統一 Unicode（NFC）、去掉私用區字（Word 符號字型）、阿拉伯文字形（亂碼常見的 ﷽）、
+// 控制字元、方向／零寬等格式字元、取代字元 �；各種寬窄空白統一；中文字之間的空白拿掉。
+const JUNK_RE = /[\p{Co}\p{Cs}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\uFFFC\uFFFD\uFFFE\uFFFF]/gu;
+const CTRL_RE = /[\p{Cc}\p{Cf}]/gu;
+const SPACE_RE = /[\p{Zs}\t]/gu;
+export function plainText(s) {
   return String(s || '')
+    .normalize('NFC')
     .replace(COMPAT_RE, c => c.normalize('NFKC'))
-    .replace(/\u301C/g, '～')
-    .replace(/[​-‍﻿­]/g, '')
-    .replace(/ /g, ' ')
-    .replace(/[\t ]+/g, ' ')
+    .replace(JUNK_RE, '')
+    .replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, '\n')
+    .replace(CTRL_RE, c => (c === '\n' ? c : ''))
+    .replace(SPACE_RE, c => (c === '\u3000' ? c : ' '))
+    .replace(/\u301C/g, '～');
+}
+/** 一行文字的基本清理：先轉純文字，再去掉中文字之間多餘的空白、連續空白 */
+export function normalizeLine(s) {
+  return plainText(s)
+    .replace(/\n+/g, ' ')
+    .replace(/^[ 　]+/, '')
+    // 行首的綱目編號後面若是半形空白，改成全形空白（不然下一步會把它當成中文字間多餘的空白拿掉）
+    .replace(/^(拾?[壹貳參叁肆伍陸柒捌玖拾]|[一二三四五六七八九十]{1,3}|\d{1,2}[.．]?|[a-z][.．]?)[ ]+(?=[\u3400-\u9fff「『])/, '$1　')
+    .replace(/ +/g, ' ')
+    .replace(/　{2,}/g, '　')
     .replace(CJK_GAP_RE, '$1')
-    .trim();
+    .replace(/^[ 　]+|[ 　]+$/g, '');
 }
 
 const L2 = /^[一二三四五六七八九十]{1,3}(?:[、,，]|[ 　])/;
@@ -28,7 +45,8 @@ export function startsBlock(s) {
   return ZH_L1_RE.test(t) || L2.test(t) || L3.test(t) || L4.test(t) || EN.test(t)
     || /^(讀經|總題|Scripture Reading|GENERAL SUBJECT)[：:]/i.test(t)
     || /^第[一二三四五六七八九十百]+[篇章講週周]/.test(t)
-    || /^#{1,3} /.test(t);
+    || /^#{1,3} /.test(t)
+    || isVerseLine(t);
 }
 export const isPoint = s => { const t = String(s || '').trim(); return ZH_L1_RE.test(t) || L2.test(t) || L3.test(t) || L4.test(t) || EN.test(t); };
 

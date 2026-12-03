@@ -2,6 +2,8 @@
 import { parseOutlineRows } from './outline-parse.js';
 import { refRuns } from './doc.js';
 import { settings } from './store.js';
+import { isVerseLine, splitVerseLines } from './verses.js';
+import { normalizeLine } from './clean.js';
 
 const MSG_HEAD = /^(第[一二三四五六七八九十百]+[篇章講])[ 　:：、]*(.*)$/;
 const END_PUNCT = /[。！？；，、：」』）)…!?;,:]$/;
@@ -23,6 +25,15 @@ export function guessTitle(lines, fallback = '') {
     const m = plain(raw).trim().match(MSG_HEAD);
     if (m && m[2]) return (book && book !== raw ? plain(book) + ' ' : '') + `${m[1]}　${m[2]}`;
   }
+  // 篇序自己一行（「第二篇」），下一行短的是篇題
+  const ni = head.findIndex(l => /^第[一二三四五六七八九十百]+[篇章講]$/.test(plain(l).trim()));
+  if (ni >= 0 && head[ni + 1]) {
+    const t2 = plain(head[ni + 1]).trim();
+    if ([...t2].length <= 40 && !/[。！？]$/.test(t2) && !/^(讀經|總題)[：:]/.test(t2)) {
+      const top = ni > 0 ? plain(head[0]).trim() : '';
+      return (top && [...top].length <= 24 && !/^(讀經|總題)/.test(top) ? top + ' ' : '') + plain(head[ni]).trim() + '　' + t2;
+    }
+  }
   if (book) return plain(book).trim();
   const first = plain(lines.find(l => plain(l).trim()) || '').trim();
   if (first && [...first].length <= 40 && !/[。！？]$/.test(first)) return first;
@@ -41,7 +52,8 @@ export function buildBlocks(lines, mode) {
   const src = [];
   // 「第四十七篇　在我們實際生活裡常時的救恩」拆成篇序＋篇題；「## 」「### 」保留給標題
   let titled = false;
-  for (const raw of lines) {
+  // 書架上的舊資料也先過一次純文字清理（亂碼、怪空白）
+  for (const raw of lines.map(l => { const h = (l.match(/^#{2,3} /) || [''])[0]; return h + normalizeLine(l.slice(h.length)); }).flatMap(splitVerseLines)) {
     const head = raw.startsWith('### ') ? 'h3' : raw.startsWith('## ') ? 'h2' : '';
     const t = plain(raw).trim();
     if (!t) continue;
@@ -55,6 +67,7 @@ export function buildBlocks(lines, mode) {
     }
     if (head === 'h2' && !titled) { src.push({ k: 'msgtitle', text: t }); titled = true; continue; }
     if (head) { src.push({ k: 'heading', text: t }); continue; }
+    if (isVerseLine(t)) { src.push({ k: 'verseline', text: t }); continue; }
     src.push({ k: 'raw', text: t });
   }
   // 綱目解析（讀經、總題、點）
@@ -74,10 +87,19 @@ export function buildBlocks(lines, mode) {
     const i = rows.findIndex(r => r.k === 'text' || r.k === 'heading');
     if (i >= 0 && i <= 2 && [...rows[i].text].length <= 40 && !/[。！？]$/.test(rows[i].text)) rows[i] = { k: 'msgtitle', text: rows[i].text };
   }
-  let sec = 0;
+  let sec = 0, lastLevel = 0;
   rows.forEach((r, i) => {
     const next = rows[i + 1];
+    if (r.k === 'point') lastLevel = r.level;
+    if (r.k === 'reading') lastLevel = 0;
     switch (r.k) {
+      case 'verseline': {
+        // 一節一行，連續的經文行併成一個經文區塊，縮排跟著上面那一點
+        const prev = blocks[blocks.length - 1];
+        if (prev && prev.k === 'verses') prev.runs[0].t += '\n' + r.text;
+        else blocks.push({ k: 'verses', level: mode === 'outline' ? lastLevel : 0, runs: [{ t: r.text, color: verse }] });
+        break;
+      }
       case 'doctitle': case 'subject': case 'msgno': case 'msgtitle':
         blocks.push({ k: r.k, runs: [{ t: r.text }] }); break;
       case 'reading': blocks.push({ k: 'reading', runs: [{ t: r.text, color: verse }] }); break;
@@ -95,12 +117,49 @@ export function buildBlocks(lines, mode) {
       }
     }
   });
-  return blocks;
+  return blocks.map(b => (['p', 'text', 'point', 'sec'].includes(b.k) ? { ...b, runs: redQuotes(b.runs, verse) } : b));
+}
+
+/** 『』是職事書報引用經文的引號：後面緊接經節出處、或夠長的『…』整段用經文的暗紅色；
+ *  短的『』多半是書名（『理財之法』），「」是一般引號，都不變。 */
+export function redQuotes(runs, verse) {
+  if (!runs.some(r => /[『』]/.test(r.t))) return runs;
+  const full = runs.map(r => r.t).join('');
+  const keep = new Set();
+  const re = /『[^『』]*(?:『[^『』]*』[^『』]*)*』/g; let m;
+  while ((m = re.exec(full))) {
+    const end = m.index + m[0].length;
+    const tail = full.slice(end, end + 4);
+    const refFollows = /^[，。；：、]?[（(—─\s]*(?:參)?[\u3400-\u9fff]{1,2}[一二三四五六七八九十百\d]/.test(tail) && charColorAt(runs, end + tail.search(/[\u3400-\u9fff]/)) === verse;
+    if (refFollows || [...m[0]].length - 2 >= 12) keep.add(m.index);
+  }
+  if (!keep.size) return runs;
+  return colorQuotes(runs, verse, keep);
+}
+function charColorAt(runs, idx) {
+  let i = 0;
+  for (const r of runs) { if (idx < i + r.t.length) return r.color; i += r.t.length; }
+  return undefined;
+}
+function colorQuotes(runs, verse, starts) {
+  const out = []; let depth = 0, pos = 0;
+  for (const r of runs) {
+    let buf = '', inQ = depth > 0;
+    const push = () => { if (buf) out.push(inQ ? { ...r, t: buf, color: verse } : { ...r, t: buf }); buf = ''; };
+    for (const ch of r.t) {
+      const here = pos; pos += ch.length;
+      if (ch === '『' && (depth > 0 || starts.has(here))) { if (depth === 0) { push(); inQ = true; } depth++; buf += ch; continue; }
+      buf += ch;
+      if (ch === '』' && depth > 0) { depth--; if (depth === 0) { push(); inQ = false; } }
+    }
+    push();
+  }
+  return out;
 }
 
 /** blocks → 純文字（下載 TXT、複製全文用） */
 export function blocksToPlain(blocks) {
-  const tight = new Set(['point', 'msgno', 'msgtitle', 'doctitle', 'subject', 'reading', 'text']);
+  const tight = new Set(['point', 'verses', 'msgno', 'msgtitle', 'doctitle', 'subject', 'reading', 'text']);
   let out = '', prev = null;
   for (const b of blocks) {
     const t = b.runs.map(r => r.t).join('');
@@ -108,6 +167,7 @@ export function blocksToPlain(blocks) {
     if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + (/[A-Za-z.(]|^\d/.test(b.label) ? ' ' : '　') + t;
     else if (b.k === 'sec') s = (b.label ? b.label + '　' : '') + t;
     else if (b.k === 'p') s = '　　' + (b.label ? b.label + '　' : '') + t;
+    else if (b.k === 'verses') s = t.replace(/\[([^\[\]\n]{1,40})\]/g, '$1').split('\n').map(x => '　'.repeat((b.level || 0) + 1) + x).join('\n');
     out += prev === null ? s : (tight.has(b.k) && tight.has(prev) ? '\n' : '\n\n') + s;
     prev = b.k;
   }

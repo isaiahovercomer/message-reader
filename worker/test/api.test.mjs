@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import worker, { validDoc } from '../src/index.js';
 
 const kv = () => { const m = new Map(); return { get: async k => (m.has(k) ? m.get(k) : null), put: async (k, v) => { m.set(k, v); }, _m: m }; };
-const env = () => ({ DOCS: kv(), VERSION: 't', ALLOWED_ORIGINS: 'https://isaiahovercomer.github.io', APP_URL: 'https://isaiahovercomer.github.io/message-reader/' });
-const req = (method, path, { body, origin = 'https://isaiahovercomer.github.io', key } = {}) => new Request('https://api.test' + path, {
+const env = () => ({ DOCS: kv(), VERSION: 't', ALLOWED_ORIGINS: 'https://message-reader.pages.dev,https://isaiahovercomer.github.io', APP_URL: 'https://message-reader.pages.dev/' });
+const req = (method, path, { body, origin = 'https://message-reader.pages.dev', key } = {}) => new Request('https://api.test' + path, {
   method, headers: { Origin: origin, 'Content-Type': 'application/json', ...(key ? { 'X-Edit-Key': key } : {}) }, body: body ? JSON.stringify(body) : undefined,
 });
 
@@ -24,6 +24,7 @@ test('新增、讀取、修改', async () => {
 test('其他網站不能新增；讀取公開', async () => {
   const e = env();
   assert.equal((await worker.fetch(req('POST', '/api/docs', { body: { text: 'a' }, origin: 'https://evil.example' }), e)).status, 403);
+  assert.equal((await worker.fetch(req('POST', '/api/docs', { body: { text: 'a' }, origin: 'https://isaiahovercomer.github.io' }), e)).status, 201);
   const r = await worker.fetch(req('GET', '/api/docs/abcdefghij', { origin: 'https://evil.example' }), e);
   assert.equal(r.status, 404); assert.equal(r.headers.get('Access-Control-Allow-Origin'), '*');
 });

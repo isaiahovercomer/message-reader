@@ -1,5 +1,7 @@
 # 主恢復信息文字閱讀（message-reader）
 
+線上網址：<https://message-reader.pages.dev/>（可「安裝到手機主畫面」；舊址 <https://isaiahovercomer.github.io/message-reader/> 會自動轉到新網址，並保留路徑、query、hash）。
+
 把 PDF、Word（.docx）、TXT、網頁檔、照片或網址裏的信息，去掉原本的格式，照 LSM 綱目規則重新排版成好讀的網頁。
 
 - 先轉成乾淨的純文字（統一 Unicode、去掉亂碼與私用區符號、怪空白），再重新排版
@@ -34,9 +36,14 @@ pdf.js（Apache-2.0）、opencc-js（MIT）。
 
 ## 分享後端（worker/）
 `message-reader-api`：Cloudflare Worker＋KV（binding `DOCS`），網址 https://message-reader-api.isaiah-overcomer.workers.dev
-- `POST /api/docs`：新增文件，回傳 `{ id, key }`（只允許 isaiahovercomer.github.io 送出；每個 IP 每小時 60 份）
+- `POST /api/docs`：新增文件，回傳 `{ id, key }`（允許 https://message-reader.pages.dev 與舊的 https://isaiahovercomer.github.io 送出；每個 IP 每小時 60 份）
 - `GET /api/docs/:id`：讀取（公開）
 - `PUT /api/docs/:id`（標頭 `X-Edit-Key`）：分享者校對後更新同一個連結
 - `GET /s/:id`：帶 og:title 的預覽頁，轉到閱讀頁
-- 閱讀頁連結：`https://isaiahovercomer.github.io/message-reader/?s=ID`；分享文字＝標題、空一行、連結
-- 測試：`cd worker && npm test`；部署：`npx wrangler deploy`（第一次要先建 KV：`npx wrangler kv namespace create DOCS`，把 id 填進 wrangler.toml）
+- 閱讀頁連結：`https://message-reader.pages.dev/?s=ID`；分享文字＝標題、空一行、連結
+- 測試：`cd worker && npm install && npm test`（不要提交 `package-lock.json`）；部署 Worker：在 `worker/` 跑 `npx wrangler deploy`（KV namespace `DOCS` 已建立，id 在 wrangler.toml）
+
+## 部署前台
+前台是靜態檔，沒有建置步驟。把網站根目錄（排除 `worker/`、`.git`、`node_modules`、`package-lock.json`）上傳到 Cloudflare Pages 專案 `message-reader`，正式網址是 https://message-reader.pages.dev/ 。
+
+GitHub Pages 用獨立的 `redirect` 分支（不要把轉址頁提交到 `main`）：只含轉址用的 `index.html`、`404.html`、自毀 `sw.js` 與 `.nojekyll`。Pages 來源設成 `redirect` 分支的 `/`，舊網址會轉到對應的 pages.dev 路徑並保留 query 與 hash。

@@ -6,8 +6,8 @@ workers_dev = true
 
 [vars]
 VERSION = "1.0.0"
-ALLOWED_ORIGINS = "https://isaiahovercomer.github.io"
-APP_URL = "https://isaiahovercomer.github.io/message-reader/"
+ALLOWED_ORIGINS = "https://message-reader.pages.dev,https://isaiahovercomer.github.io"
+APP_URL = "https://message-reader.pages.dev/"
 
 # 第一次部署前：npx wrangler kv namespace create DOCS，把回傳的 id 填進來（或交給 wrangler 自動建立）
 [[kv_namespaces]]

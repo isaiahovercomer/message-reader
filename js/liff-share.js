@@ -2,8 +2,8 @@
 // 圖卡：預覽圖、文件標題、簡介、「開啟閱讀」「加到手機主畫面」按鈕、「轉傳給其他群組或朋友」連結。
 import { fetchShared, docLink } from './share.js';
 
-export const LIFF_ID = '';   // LINE Developers「活動報名」channel 裏的 LIFF（端點 https://isaiahovercomer.github.io/message-reader/）
-const APP = 'https://isaiahovercomer.github.io/message-reader/';
+export const LIFF_ID = '';   // LINE Developers「活動報名」channel 裏的 LIFF（端點應為 https://message-reader.pages.dev/；尚未填 LIFF ID）
+const APP = 'https://message-reader.pages.dev/';
 const THEME = { btn: '#2F3343', notch: '#C49356', paper: '#FFFDF8', ink: '#2F3343', muted: '#67645F', line: '#E4DCCC' };
 
 export const liffShareUrl = id => `https://liff.line.me/${LIFF_ID}?share=${encodeURIComponent(id)}`;

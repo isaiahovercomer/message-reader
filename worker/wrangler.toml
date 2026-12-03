@@ -12,3 +12,4 @@ APP_URL = "https://isaiahovercomer.github.io/message-reader/"
 # 第一次部署前：npx wrangler kv namespace create DOCS，把回傳的 id 填進來（或交給 wrangler 自動建立）
 [[kv_namespaces]]
 binding = "DOCS"
+id = "65a7092a0a6149df890b839ccc9ec26b"

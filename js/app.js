@@ -6,6 +6,7 @@ import { renderBlocks } from './render.js';
 import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
 import { mountOutlineNav } from './outline-nav.js';
 import { attachVerses } from './verses.js';
+import { openEditor as openRichEditor } from './editor.js';
 import { buildDocx, downloadOrShare } from './export.js';
 import { LIFF_ID, liffShareUrl, liffShareFlow } from './liff-share.js';
 import { shareLink, shareText, lineShareUrl, unpackDoc, fetchShared, publishDoc, docLink } from './share.js';
@@ -147,6 +148,7 @@ function paintShelf() {
     <div class="shelf-item">
       <a href="?doc=${encodeURIComponent(d.id)}"><b>${esc(showTitle(d.title))}</b>
       <small class="hint">${esc(d.kind || '')}・${d.mode === 'outline' ? '綱目' : '信息'}・${fmtDate(d.updated || d.created)}</small></a>
+      <a class="xbtn" href="?doc=${encodeURIComponent(d.id)}&edit=1" aria-label="編輯「${esc(showTitle(d.title))}」">✎ 編輯</a>
       <button class="xbtn" data-del="${esc(d.id)}" type="button" aria-label="從書架刪除">刪除</button>
     </div>`).join('');
   el.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
@@ -250,6 +252,7 @@ async function openSharedId(id) {
 /* ================= 閱讀頁 ================= */
 let cleanupNav = () => {};
 async function openDoc(id, { push = false, keepUrl = false } = {}) {
+  const wantEdit = new URLSearchParams(location.search).has('edit');
   const doc = findDoc(id);
   if (!doc) { history.replaceState(null, '', location.pathname); toast('書架上找不到這一篇'); return showHome(); }
   if (push) history.pushState(null, '', `?doc=${encodeURIComponent(id)}`);
@@ -264,7 +267,8 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
       <span class="chip">${doc.mode === 'outline' ? '綱目' : '信息'}</span>
       <span class="chip muted-chip">${esc(doc.kind || '')}</span>
     </div>
-    <div class="actions" role="toolbar" aria-label="輸出與分享">
+    <div class="actions" role="toolbar" aria-label="編輯、輸出與分享">
+      <button type="button" data-a="edit" class="edit">✎ 編輯</button>
       <button type="button" data-a="copy">複製文字</button>
       <button type="button" data-a="copylink">複製網址</button>
       <button type="button" data-a="line" class="line">分享到 LINE</button>
@@ -278,6 +282,10 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
   paintArticle(doc);
   mountToolbar(doc);
   if (location.hash) setTimeout(() => { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }, 60);
+  if (wantEdit) {
+    if (new URLSearchParams(location.search).has('edit')) history.replaceState(null, '', `?doc=${encodeURIComponent(doc.id)}`);
+    openEditor(doc);
+  }
 }
 
 function convFn() {
@@ -366,7 +374,7 @@ function mountToolbar(doc) {
       <div class="sheet-row"><span>職事用字（着、裏、甚麼…）</span>
         <div class="seg"><button type="button" data-wording="1">套用</button><button type="button" data-wording="0">照原文</button></div></div>
       <div class="sheet-grid">
-        <button type="button" data-a="edit">校對文字</button>
+        <button type="button" data-a="edit">編輯文字</button>
         <button type="button" data-a="html">下載閱讀頁（HTML）</button>
         <button type="button" data-a="print">列印</button>
         ${navigator.share ? '<button type="button" data-a="share">其他分享方式…</button>' : ''}
@@ -489,27 +497,16 @@ async function currentBlocks(doc) {
 }
 
 function openEditor(doc) {
-  const box = document.createElement('div');
-  box.className = 'modal-wrap';
-  box.innerHTML = `
-    <div class="modal" role="dialog" aria-label="校對文字">
-      <h3>校對文字</h3>
-      <p class="hint">一行一段。綱目的點用「壹、一、1.、a.」開頭；要當小標題的行前面加「### 」，篇題加「## 」。</p>
-      <textarea class="doc-edit" spellcheck="false"></textarea>
-      <div class="row end"><button class="btn" data-x="cancel" type="button">取消</button><button class="btn primary" data-x="save" type="button">儲存</button></div>
-    </div>`;
-  document.body.append(box);
-  const ta = box.querySelector('textarea');
-  ta.value = doc.text;
-  ta.focus();
-  box.addEventListener('click', e => {
-    const x = e.target.closest('[data-x]')?.dataset.x;
-    if (e.target === box || x === 'cancel') box.remove();
-    if (x === 'save') {
-      doc.text = ta.value.split('\n').map(s => s.replace(/\s+$/, '')).filter(Boolean).join('\n');
-      doc.title = guessTitle(doc.text.split('\n'), doc.title);
-      doc.updated = Date.now(); putDoc(doc); box.remove(); paintArticle(doc); toast('已儲存'); syncShare(doc);
-    }
+  openRichEditor(doc, {
+    toast,
+    onSave: ({ text, title, titleSet }) => {
+      doc.text = text;
+      if (titleSet) { doc.title = title; doc.titleSet = true; }
+      else if (!doc.titleSet) doc.title = guessTitle(text.split('\n'), doc.title);
+      doc.updated = Date.now(); putDoc(doc);
+      document.title = showTitle(doc.title) + '｜主恢復信息文字閱讀';
+      paintArticle(doc); toast('已儲存'); syncShare(doc);
+    },
   });
 }
 

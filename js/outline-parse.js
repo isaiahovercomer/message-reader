@@ -42,7 +42,8 @@ export function joinOutlineContinuations(rows) {
 
 
 /** 解析綱要標記文字，回傳 {k, text, level?, label?} 列 */
-export function parseOutlineRows(src) {
+/** join：要不要把被折行的標題接回上一點（信息文字閱讀匯入時已經接好，傳 false，使用者手動的斷行才不會被接回去） */
+export function parseOutlineRows(src, { join = true } = {}) {
   const rows = []; let lastL4 = null, depth = 0, lastL2en = null;
   for (let raw of String(src || '').split('\n')) {
     const line = raw.replace(/^[ 　\t]+/, '').replace(/\s+$/, '');
@@ -69,5 +70,5 @@ export function parseOutlineRows(src) {
       rows.push({ k: 'text', text: line });
     }
   }
-  return joinOutlineContinuations(rows);
+  return join ? joinOutlineContinuations(rows) : rows;
 }

@@ -54,7 +54,7 @@ export async function buildDocx(blocks, { name = '' } = {}) {
   const font = (east, kind = 'body') => docxRFonts(east, { kind });
   const hex = c => (c || '#000000').replace('#', '').slice(0, 6).toUpperCase();
   const runs = (b, extra = {}) => b.runs.map(r => new D.TextRun({
-    text: r.t, color: hex(r.color || extra.color), italics: !!r.italic, bold: !!r.bold || !!extra.bold,
+    text: r.t, color: hex(r.color || extra.color), italics: !!r.italic, bold: !!r.bold || !!extra.bold, highlight: r.mark ? 'yellow' : undefined,
     font: font(extra.font || FONT_BODY, extra.kind || 'body'), size: extra.size || 24,
   }));
   const TEXT_START = { 1: 2.3, 2: 3, 3: 4, 4: 5, 5: 6 };

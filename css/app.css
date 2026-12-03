@@ -202,3 +202,33 @@ body.standalone { display: block; }
 /* 綱目點底下沒有編號的子項（保險：…、直銷：…）：綱目內容，黑色，從上一點的文字起點開始（生成器 TEXT_START） */
 .d-ptext { color: var(--ink); text-align: justify; margin: .15em 0; text-justify: inter-character; }
 .d-ptext.l1 { padding-left: 2.3em; } .d-ptext.l2 { padding-left: 3em; } .d-ptext.l3 { padding-left: 4em; } .d-ptext.l4 { padding-left: 5em; } .d-ptext.l5 { padding-left: 6em; }
+.doc mark { background: #FFF1A8; color: inherit; padding: 0 .05em; border-radius: 2px; }
+:root[data-theme="night"] .doc mark { background: #6B5A12; }
+/* ---- 編輯模式 ---- */
+html.editing-open, html.editing-open body { overflow: hidden; }
+.editor { position: fixed; inset: 0; z-index: 70; background: var(--bg); display: flex; flex-direction: column; }
+.ed-top { display: flex; gap: 8px; align-items: center; padding: calc(var(--safe-t) + 8px) 12px 8px; background: var(--chrome); }
+.ed-top .btn { min-height: 40px; padding: 8px 14px; }
+.ed-top .btn:not(.primary) { background: transparent; color: var(--chrome-fg); border-color: rgba(255,255,255,.35); }
+.ed-top .btn.primary { background: var(--gold); border-color: var(--gold); color: #2F3343; }
+.ed-title { flex: 1; min-width: 0; font: 600 16px var(--serif-zh); padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.1); color: var(--chrome-fg); }
+.ed-tools { display: flex; gap: 4px; align-items: center; padding: 6px 10px; overflow-x: auto; background: var(--card); border-bottom: 1px solid var(--line); -webkit-overflow-scrolling: touch; }
+.ed-tools button, .ed-find button { flex: 0 0 auto; min-height: 40px; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 6px 10px; cursor: pointer; white-space: nowrap; font-size: 15px; }
+.ed-tools button:hover, .ed-tools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.ed-tools mark { background: #FFF1A8; padding: 0 .2em; }
+.ed-sep { flex: 0 0 1px; align-self: stretch; background: var(--line); margin: 4px 4px; }
+.ed-type { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; font-size: 14px; color: var(--muted); white-space: nowrap; }
+.ed-type select { min-height: 40px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font-size: 15px; padding: 0 6px; }
+.ed-find { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; background: var(--bg2); }
+.ed-find[hidden] { display: none; }
+.ed-find input { flex: 1 1 140px; min-height: 40px; border: 1px solid var(--edge); border-radius: 8px; padding: 6px 10px; font-size: 16px; background: var(--surface-raised); color: var(--fg); }
+.ed-hint { margin: 6px 14px 0; font-size: 13px; }
+.ed-body { flex: 1; overflow: auto; padding: 10px 12px calc(24px + var(--safe-b)); }
+.ed-body .reader-article { max-width: 760px; margin: 0 auto; outline: none; min-height: 60vh; caret-color: var(--accent); }
+.ed-body .reader-article:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.ed-body .reader-article > *:hover { background: rgba(196,147,86,.06); border-radius: 4px; }
+.ed-plain { display: block; width: 100%; max-width: 760px; margin: 0 auto; min-height: 70vh; font: 16px/1.8 var(--serif-zh); white-space: pre; overflow-wrap: normal; }
+.ed-plain[hidden] { display: none; }
+.actions button.edit { background: var(--chrome); border-color: var(--chrome); color: var(--chrome-fg); }
+:root[data-theme="night"] .actions button.edit { background: var(--accent); border-color: var(--accent); color: #15171C; }
+.shelf-item .xbtn { text-decoration: none; color: var(--fg); white-space: nowrap; }

@@ -10,6 +10,7 @@ export function renderBlocks(blocks, { conv = t => t, baseUrl = '' } = {}) {
     let h = escapeHtml(conv(r.t));
     if (r.italic) h = `<i>${h}</i>`;
     if (r.bold) h = `<b>${h}</b>`;
+    if (r.mark) h = `<mark>${h}</mark>`;
     if (r.color === VERSE_COLOR) return `<span class="vr">${h}</span>`;
     return r.color ? `<span style="color:${r.color}">${h}</span>` : h;
   };
@@ -18,7 +19,7 @@ export function renderBlocks(blocks, { conv = t => t, baseUrl = '' } = {}) {
   const link = b => b.anchor
     ? `<button type="button" class="anc" data-anchor="${b.anchor}" aria-label="複製這一段的連結" title="複製這一段的連結"></button>` : '';
   return suppliedBlocks(blocks).map((b, i) => {
-    const d = ` data-i="${i}"`;
+    const d = ` data-i="${i}" data-k="${b.k}"${b.level != null ? ` data-lv="${b.level}"` : ''}${b.added ? ' data-added="1"' : ''}`;
     const inner = b.runs.map(run).join('');
     switch (b.k) {
       case 'doctitle': return `<h1 class="d-doctitle"${d}>${inner}</h1>`;

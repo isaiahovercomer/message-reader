@@ -7,7 +7,21 @@ import { normalizeLine, isTermItem, isPoint } from './clean.js';
 
 const MSG_HEAD = /^(第[一二三四五六七八九十百]+[篇章講])[ 　:：、]*(.*)$/;
 const END_PUNCT = /[。！？；，、：」』）)…!?;,:]$/;
-const plain = t => String(t || '').replace(/^#{2,3} /, '');
+const plain = t => stripMarks(String(t || '').replace(/^#{1,3} /, ''));
+
+/** 行內格式：**粗體**、==螢光標示==（編輯模式加上的），其餘照經節出處上色 */
+export function richRuns(text) {
+  const parts = String(text).split(/(\*\*[^*\n]+?\*\*|==[^=\n]+?==)/);
+  const out = [];
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^\*\*[\s\S]+\*\*$/.test(part)) out.push(...refRuns(part.slice(2, -2), { bold: true }));
+    else if (/^==[\s\S]+==$/.test(part)) out.push(...refRuns(part.slice(2, -2), { mark: true }));
+    else out.push(...refRuns(part));
+  }
+  return out.length ? out : [{ t: '' }];
+}
+const stripMarks = t => String(t).replace(/\*\*([^*\n]+?)\*\*|==([^=\n]+?)==/g, '$1$2');
 
 /** 自動判斷：綱目（outline）或信息文字（message） */
 export function detectMode(lines) {
@@ -55,9 +69,10 @@ export function buildBlocks(lines, mode) {
   // 書架上的舊資料也先過一次純文字清理（亂碼、怪空白）
   for (const raw of lines.map(l => { const h = (l.match(/^#{2,3} /) || [''])[0]; return h + normalizeLine(l.slice(h.length)); }).flatMap(splitVerseLines)) {
     const head = raw.startsWith('### ') ? 'h3' : raw.startsWith('## ') ? 'h2' : '';
-    const t = plain(raw).trim();
-    if (!t) continue;
-    const m = t.match(MSG_HEAD);
+    const t = raw.replace(/^#{2,3} /, '').trim();      // 保留 **粗體**、==標示== 和「# 」抬頭
+    const tp = stripMarks(t);                           // 判斷類型用的純文字
+    if (!tp) continue;
+    const m = tp.match(MSG_HEAD);
     if (m && !src.some(r => r.k === 'msgno') && src.length < 12) {
       // 前面的「## 書名」改當文件抬頭（例如「腓立比書生命讀經」）
       src.forEach(r => { if (r.k === 'msgtitle') r.k = 'doctitle'; });
@@ -67,15 +82,15 @@ export function buildBlocks(lines, mode) {
     }
     if (head === 'h2' && !titled) { src.push({ k: 'msgtitle', text: t }); titled = true; continue; }
     if (head) { src.push({ k: 'heading', text: t }); continue; }
-    if (isVerseLine(t)) { src.push({ k: 'verseline', text: t }); continue; }
+    if (isVerseLine(tp)) { src.push({ k: 'verseline', text: t }); continue; }
     // 「保險：…」這種子項自成一段，不讓綱目解析把它接到上一點後面
-    if (isTermItem(t) && !isPoint(t) && !/^(讀經|總題|Scripture Reading)/.test(t)) { src.push({ k: 'term', text: t }); continue; }
+    if (isTermItem(tp) && !isPoint(tp) && !/^(讀經|總題|Scripture Reading)/.test(tp)) { src.push({ k: 'term', text: t }); continue; }
     src.push({ k: 'raw', text: t });
   }
   // 綱目解析（讀經、總題、點）：只對一般行分段解析；經文行、子項、標題這些特殊行原樣插回，不會被接到上一點後面
   const rows = [];
   let run = [];
-  const flushRun = () => { if (run.length) rows.push(...parseOutlineRows(run.join('\n'))); run = []; };
+  const flushRun = () => { if (run.length) rows.push(...parseOutlineRows(run.join('\n'), { join: false })); run = []; };
   for (const r of src) {
     if (r.k === 'raw') run.push(r.text);
     else { flushRun(); rows.push(r); }
@@ -107,19 +122,19 @@ export function buildBlocks(lines, mode) {
       case 'doctitle': case 'subject': case 'msgno': case 'msgtitle':
         blocks.push({ k: r.k, runs: [{ t: r.text }] }); break;
       case 'reading': blocks.push({ k: 'reading', runs: [{ t: r.text, color: verse }] }); break;
-      case 'heading': blocks.push({ k: 'sec', level: 0, label: '', anchor: 'O' + (++sec), runs: refRuns(r.text) }); break;
+      case 'heading': blocks.push({ k: 'sec', level: 0, label: '', anchor: 'O' + (++sec), runs: richRuns(r.text) }); break;
       case 'point':
-        if (mode === 'outline') blocks.push({ k: 'point', level: r.level, label: r.label, anchor: r.level <= 2 ? 'O' + (++sec) : '', runs: refRuns(r.text) });
-        else if ([...r.text].length > 60) blocks.push({ k: 'p', label: r.label, runs: refRuns(r.text) });
-        else blocks.push({ k: 'sec', level: r.level, label: r.label, anchor: 'O' + (++sec), runs: refRuns(r.text) });
+        if (mode === 'outline') blocks.push({ k: 'point', level: r.level, label: r.label, anchor: r.level <= 2 ? 'O' + (++sec) : '', runs: richRuns(r.text) });
+        else if ([...r.text].length > 60) blocks.push({ k: 'p', label: r.label, runs: richRuns(r.text) });
+        else blocks.push({ k: 'sec', level: r.level, label: r.label, anchor: 'O' + (++sec), runs: richRuns(r.text) });
         break;
       default: {
         const t = r.text;
-        if (mode === 'message' && isHeadingText(t, next) && next && (next.k === 'text') && [...next.text].length > 26) blocks.push({ k: 'sec', level: 0, label: '', anchor: 'O' + (++sec), runs: refRuns(t) });
+        if (mode === 'message' && isHeadingText(t, next) && next && (next.k === 'text') && [...next.text].length > 26) blocks.push({ k: 'sec', level: 0, label: '', anchor: 'O' + (++sec), runs: richRuns(t) });
         // 綱目裏、點後面沒有編號的段落（例如「保險：…」「直銷：…」子項）＝綱目內容：黑色，縮排在上一點底下
-        else if (mode === 'outline' && lastLevel > 0) blocks.push({ k: 'ptext', level: lastLevel, runs: refRuns(t) });
-        else if (mode === 'outline' && [...t].length <= 60) blocks.push({ k: 'text', runs: refRuns(t) });
-        else blocks.push({ k: 'p', runs: refRuns(t) });
+        else if (mode === 'outline' && lastLevel > 0) blocks.push({ k: 'ptext', level: lastLevel, runs: richRuns(t) });
+        else if (mode === 'outline' && [...t].length <= 60) blocks.push({ k: 'text', runs: richRuns(t) });
+        else blocks.push({ k: 'p', runs: richRuns(t) });
       }
     }
   });

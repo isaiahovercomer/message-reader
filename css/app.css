@@ -232,3 +232,4 @@ html.editing-open, html.editing-open body { overflow: hidden; }
 .actions button.edit { background: var(--chrome); border-color: var(--chrome); color: var(--chrome-fg); }
 :root[data-theme="night"] .actions button.edit { background: var(--accent); border-color: var(--accent); color: #15171C; }
 .shelf-item .xbtn { text-decoration: none; color: var(--fg); white-space: nowrap; }
+.shelf-item a.xbtn { flex: 0 0 auto; display: inline-block; font-size: 14px; }

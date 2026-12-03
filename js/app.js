@@ -72,6 +72,9 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 const showTitle = t => (prefs.wording ? ministryWording(String(t || '')).text : String(t || ''));
 const isMobile = () => /android|iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isAppleMobile = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/** 能不能編輯：只有原本上傳（匯入）的人；從分享連結打開的只能閱讀 */
+const isReceived = d => !!(d && (d.received || d.kind === '分享連結' || (d.share && !d.share.key)));
+const canEdit = d => !isReceived(d);
 const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
 
 /* ---------- 路由：?doc=ID 讀書架上的一篇；?url=網址 直接讀網頁；其他＝首頁 ---------- */
@@ -148,7 +151,7 @@ function paintShelf() {
     <div class="shelf-item">
       <a href="?doc=${encodeURIComponent(d.id)}"><b>${esc(showTitle(d.title))}</b>
       <small class="hint">${esc(d.kind || '')}・${d.mode === 'outline' ? '綱目' : '信息'}・${fmtDate(d.updated || d.created)}</small></a>
-      <a class="xbtn" href="?doc=${encodeURIComponent(d.id)}&edit=1" aria-label="編輯「${esc(showTitle(d.title))}」">✎ 編輯</a>
+      ${canEdit(d) ? `<a class="xbtn" href="?doc=${encodeURIComponent(d.id)}&edit=1" aria-label="編輯「${esc(showTitle(d.title))}」">✎ 編輯</a>` : '<span class="ro hint">唯讀</span>'}
       <button class="xbtn" data-del="${esc(d.id)}" type="button" aria-label="從書架刪除">刪除</button>
     </div>`).join('');
   el.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
@@ -218,7 +221,7 @@ async function openShared(z) {
     const d = await unpackDoc(z);
     const same = library().find(x => x.text === d.text);
     if (same) return openDoc(same.id, { keepUrl: true });
-    const doc = { id: newId(), title: d.title || '分享的信息', kind: '分享連結', source: '別人分享的連結', url: '', mode: d.mode === 'outline' ? 'outline' : 'message', text: d.text, created: Date.now(), updated: Date.now() };
+    const doc = { id: newId(), received: true, title: d.title || '分享的信息', kind: '分享連結', source: '別人分享的連結', url: '', mode: d.mode === 'outline' ? 'outline' : 'message', text: d.text, created: Date.now(), updated: Date.now() };
     putDoc(doc);
     openDoc(doc.id, { keepUrl: true });
   } catch (e) {
@@ -236,7 +239,7 @@ async function openSharedId(id) {
   main.innerHTML = '<div id="prog" class="prog"><i class="spin" aria-hidden="true"></i><span id="progtext">讀取分享的信息…</span><div class="bar"><i id="progbar" style="width:40%"></i></div></div>';
   try {
     const d = await fetchShared(id);
-    const doc = mine || { id: newId(), kind: '分享連結', source: '別人分享的連結', url: '', created: Date.now() };
+    const doc = mine || { id: newId(), received: true, kind: '分享連結', source: '別人分享的連結', url: '', created: Date.now() };
     Object.assign(doc, { title: d.title, mode: d.mode, text: d.text, updated: Date.now(), share: { id, ver: null } });
     doc.share.ver = doc.updated;
     putDoc(doc);
@@ -265,10 +268,10 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
     <div class="reader-head">
       <a class="back" href="./">← 書架</a>
       <span class="chip">${doc.mode === 'outline' ? '綱目' : '信息'}</span>
-      <span class="chip muted-chip">${esc(doc.kind || '')}</span>
+      <span class="chip muted-chip">${esc(doc.kind || '')}${isReceived(doc) ? '・唯讀' : ''}</span>
     </div>
     <div class="actions" role="toolbar" aria-label="編輯、輸出與分享">
-      <button type="button" data-a="edit" class="edit">✎ 編輯</button>
+      ${canEdit(doc) ? '<button type="button" data-a="edit" class="edit">✎ 編輯</button>' : ''}
       <button type="button" data-a="copy">複製文字</button>
       <button type="button" data-a="copylink">複製網址</button>
       <button type="button" data-a="line" class="line">分享到 LINE</button>
@@ -365,7 +368,7 @@ function mountToolbar(doc) {
   sheet.id = 'sheet'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', '更多功能');
   sheet.innerHTML = `
     <div class="sheet-body">
-      <div class="sheet-row"><span>排版</span>
+      <div class="sheet-row"${canEdit(doc) ? '' : ' hidden'}><span>排版</span>
         <div class="seg"><button type="button" data-mode="outline">綱目</button><button type="button" data-mode="message">信息</button></div></div>
       <div class="sheet-row"><span>行距</span>
         <div class="seg"><button type="button" data-lh="1.6">緊</button><button type="button" data-lh="1.85">中</button><button type="button" data-lh="2.1">鬆</button></div></div>
@@ -374,7 +377,7 @@ function mountToolbar(doc) {
       <div class="sheet-row"><span>職事用字（着、裏、甚麼…）</span>
         <div class="seg"><button type="button" data-wording="1">套用</button><button type="button" data-wording="0">照原文</button></div></div>
       <div class="sheet-grid">
-        <button type="button" data-a="edit">編輯文字</button>
+        ${canEdit(doc) ? '<button type="button" data-a="edit">編輯文字</button>' : ''}
         <button type="button" data-a="html">下載閱讀頁（HTML）</button>
         <button type="button" data-a="print">列印</button>
         ${navigator.share ? '<button type="button" data-a="share">其他分享方式…</button>' : ''}
@@ -476,7 +479,7 @@ function mountToolbar(doc) {
     if (e.target === sheet) return openSheet(false);
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.a) return act(b.dataset.a);
-    if (b.dataset.mode) { doc.mode = b.dataset.mode; doc.updated = Date.now(); putDoc(doc); syncShare(doc); paintArticle(doc); $('.reader-head .chip').textContent = doc.mode === 'outline' ? '綱目' : '信息'; }
+    if (b.dataset.mode) { if (!canEdit(doc)) return; doc.mode = b.dataset.mode; doc.updated = Date.now(); putDoc(doc); syncShare(doc); paintArticle(doc); $('.reader-head .chip').textContent = doc.mode === 'outline' ? '綱目' : '信息'; }
     if (b.dataset.lh) { prefs.lh = +b.dataset.lh; savePrefs(); applyPrefs(); }
     if (b.dataset.wording) { prefs.wording = b.dataset.wording === '1'; savePrefs(); paintArticle(doc); }
     if (b.dataset.verses) { prefs.verses = b.dataset.verses === '1'; savePrefs(); paintArticle(doc); }
@@ -497,6 +500,7 @@ async function currentBlocks(doc) {
 }
 
 function openEditor(doc) {
+  if (!canEdit(doc)) { toast('這是別人分享的信息，只有原本上傳的人可以編輯'); return; }
   openRichEditor(doc, {
     toast,
     onSave: ({ text, title, titleSet }) => {

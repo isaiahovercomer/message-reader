@@ -1,0 +1,413 @@
+// 主恢復信息文字閱讀：首頁（匯入）＋閱讀頁（排版、字體大小、繁簡、底色、目錄、校對、下載）
+import { VERSION } from './version.js';
+import { readFile, readImages, readUrl, readPasted } from './sources.js';
+import { detectMode, guessTitle, buildBlocks, blocksToPlain } from './build.js';
+import { renderBlocks } from './render.js';
+import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
+import { mountOutlineNav } from './outline-nav.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const main = $('#main');
+document.querySelectorAll('.ver-num').forEach(n => { n.textContent = 'v' + VERSION; });
+
+/* ---------- 本機儲存（書架、閱讀設定） ---------- */
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+};
+const LIB = 'mr.library.v1', PREF = 'mr.prefs.v1';
+const library = () => LS.get(LIB, []);
+const saveLibrary = list => LS.set(LIB, list);
+const findDoc = id => library().find(d => d.id === id);
+function putDoc(doc) {
+  const list = library().filter(d => d.id !== doc.id);
+  list.unshift(doc);
+  if (!saveLibrary(list.slice(0, 200))) {
+    // 空間滿了：拿掉最舊的再試
+    let l = list; while (l.length > 1 && !saveLibrary(l)) l = l.slice(0, -1);
+  }
+}
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+const prefs = Object.assign({ size: 19, font: 'serif', script: 't', theme: 'paper', wording: true, lh: 1.85 }, LS.get(PREF, {}));
+const savePrefs = () => LS.set(PREF, prefs);
+function applyPrefs() {
+  const r = document.documentElement;
+  r.style.setProperty('--read-size', prefs.size + 'px');
+  r.style.setProperty('--read-lh', prefs.lh);
+  r.dataset.theme = prefs.theme;
+  r.dataset.font = prefs.font;
+  const tc = { paper: '#2F3343', white: '#2F3343', sepia: '#5B4636', night: '#15171C' }[prefs.theme] || '#2F3343';
+  $('meta[name="theme-color"]').setAttribute('content', tc);
+}
+applyPrefs();
+
+/* ---------- 小工具 ---------- */
+function toast(msg) {
+  let t = $('#toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), 2200);
+}
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); return true; }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = s; document.body.append(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch {} ta.remove(); return ok;
+  }
+}
+function download(name, text, type = 'text/plain;charset=utf-8') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+const safeName = s => String(s || '信息').replace(/[\\/:*?"<>|#&'%]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || '信息';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const showTitle = t => (prefs.wording ? ministryWording(String(t || '')).text : String(t || ''));
+const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
+
+/* ---------- 路由：?doc=ID 讀書架上的一篇；?url=網址 直接讀網頁；其他＝首頁 ---------- */
+const q = new URLSearchParams(location.search);
+if (q.get('doc')) openDoc(q.get('doc'));
+else if (q.get('url')) importUrl(q.get('url'), { replace: true });
+else showHome();
+
+window.addEventListener('popstate', () => location.reload());
+
+/* ================= 首頁 ================= */
+function showHome() {
+  document.body.className = 'home';
+  document.title = '主恢復信息文字閱讀';
+  main.innerHTML = `
+  <section class="hero">
+    <div class="hero-logo" aria-hidden="true"></div>
+    <p class="kicker">信息文字閱讀</p>
+    <h1>把信息變成好讀的頁面</h1>
+    <p class="lead">放進 PDF、Word、TXT、照片或網址，系統會去掉原本的格式，照 LSM 綱目的規則重新排版：大點、中點、小點分層縮排，經節出處用暗紅色，字可以放大縮小。</p>
+  </section>
+
+  <section class="card">
+    <h2 class="sec">1. 選擇檔案</h2>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".pdf,.docx,.doc,.txt,.md,.html,.htm,image/*,application/pdf" multiple hidden>
+      <b>點這裏選檔案，或把檔案拖進來</b>
+      <span class="hint">PDF、Word（.docx）、TXT、網頁檔、照片都可以。掃描的 PDF 和照片會自動用 OCR 認字，全部在你的手機或電腦上處理，不會上傳。</span>
+    </label>
+  </section>
+
+  <section class="card">
+    <h2 class="sec">2. 或貼上網址</h2>
+    <form id="urlform" class="row">
+      <input type="url" id="url" placeholder="https://…" inputmode="url" autocomplete="off" required>
+      <button class="btn primary" type="submit">讀取</button>
+    </form>
+    <p class="hint">例如生命讀經網頁。從網址讀的信息可以把連結分享給別人。</p>
+  </section>
+
+  <section class="card">
+    <details id="pastebox">
+      <summary class="sec">3. 或直接貼上文字</summary>
+      <textarea id="paste" rows="8" placeholder="把信息全文貼在這裏…"></textarea>
+      <button class="btn primary" id="pastego" type="button">整理成閱讀頁</button>
+    </details>
+  </section>
+
+  <div id="prog" class="prog" hidden><i class="spin" aria-hidden="true"></i><span id="progtext">處理中…</span><div class="bar"><i id="progbar"></i></div></div>
+
+  <section class="card shelf">
+    <h2 class="sec">我的書架</h2>
+    <div id="shelf"></div>
+  </section>
+
+  <section class="install-wrap">
+    <button class="btn" id="install" type="button">安裝到手機主畫面</button>
+    <p class="hint" id="installhint" hidden></p>
+  </section>`;
+  paintShelf();
+  const fileIn = $('#file'), drop = $('#drop');
+  fileIn.addEventListener('change', () => { if (fileIn.files.length) importFiles([...fileIn.files]); fileIn.value = ''; });
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files.length) importFiles([...e.dataTransfer.files]); });
+  $('#urlform').addEventListener('submit', e => { e.preventDefault(); importUrl($('#url').value); });
+  $('#pastego').addEventListener('click', () => {
+    const t = $('#paste').value.trim();
+    if (!t) return toast('請先貼上文字');
+    finishImport(readPasted(t), { source: '貼上的文字' });
+  });
+  setupInstall();
+}
+
+function paintShelf() {
+  const el = $('#shelf'); if (!el) return;
+  const list = library();
+  if (!list.length) { el.innerHTML = '<p class="hint">還沒有信息。整理好的信息會存在這台裝置上，下次可以直接打開。</p>'; return; }
+  el.innerHTML = list.map(d => `
+    <div class="shelf-item">
+      <a href="?doc=${encodeURIComponent(d.id)}"><b>${esc(showTitle(d.title))}</b>
+      <small class="hint">${esc(d.kind || '')}・${d.mode === 'outline' ? '綱目' : '信息'}・${fmtDate(d.updated || d.created)}</small></a>
+      <button class="xbtn" data-del="${esc(d.id)}" type="button" aria-label="從書架刪除">刪除</button>
+    </div>`).join('');
+  el.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+    const d = findDoc(b.dataset.del);
+    if (d && confirm(`從書架刪除「${d.title}」？`)) { saveLibrary(library().filter(x => x.id !== d.id)); paintShelf(); }
+  }));
+}
+
+let busy = false;
+function progress(frac, text) {
+  const p = $('#prog'); if (!p) return;
+  p.hidden = false; $('#progtext').textContent = text || '處理中…';
+  $('#progbar').style.width = Math.round(Math.max(0.03, Math.min(1, frac || 0)) * 100) + '%';
+}
+function progressDone() { const p = $('#prog'); if (p) p.hidden = true; busy = false; }
+function fail(e) {
+  progressDone();
+  console.error(e);
+  alert((e && e.message) || '處理失敗，請再試一次。');
+}
+
+async function importFiles(files) {
+  if (busy) return; busy = true;
+  try {
+    progress(0.02, '讀取檔案…');
+    const imgs = files.filter(f => /^image\//.test(f.type));
+    const r = imgs.length > 1 && imgs.length === files.length ? await readImages(imgs, progress) : await readFile(files[0], progress);
+    await finishImport(r, { source: files.length > 1 ? `${files.length} 個檔案` : files[0].name });
+  } catch (e) { fail(e); }
+}
+
+async function importUrl(url, { replace = false } = {}) {
+  if (busy) return; busy = true;
+  const existing = library().find(d => d.url === url);
+  if (existing && replace) { busy = false; return openDoc(existing.id, { keepUrl: true }); }
+  try {
+    if (!$('#prog')) { main.innerHTML = '<div id="prog" class="prog"><i class="spin" aria-hidden="true"></i><span id="progtext">讀取網頁內容…</span><div class="bar"><i id="progbar"></i></div></div>'; }
+    progress(0.1, '讀取網頁內容…');
+    const r = await readUrl(url, progress);
+    await finishImport(r, { source: url, url, keepUrl: replace });
+  } catch (e) {
+    if (replace) { busy = false; showHome(); }
+    fail(e);
+  }
+}
+
+async function finishImport(r, { source = '', url = '', keepUrl = false } = {}) {
+  progress(0.95, '整理排版…');
+  await loadOpenCC();
+  const lines = r.lines.map(l => s2t(l)).filter(l => l.trim());
+  if (!lines.length) throw new Error('沒有讀到文字。若是掃描檔或照片，請確認字清楚。');
+  const mode = detectMode(lines);
+  const doc = {
+    id: newId(), title: guessTitle(lines, r.title), kind: r.kind, source, url, mode,
+    text: lines.join('\n'), created: Date.now(), updated: Date.now(),
+  };
+  const old = url && library().find(d => d.url === url);
+  if (old) doc.id = old.id;
+  putDoc(doc);
+  progressDone();
+  openDoc(doc.id, { push: !keepUrl, keepUrl });
+}
+
+/* ================= 閱讀頁 ================= */
+let cleanupNav = () => {};
+async function openDoc(id, { push = false, keepUrl = false } = {}) {
+  const doc = findDoc(id);
+  if (!doc) { history.replaceState(null, '', location.pathname); toast('書架上找不到這一篇'); return showHome(); }
+  if (push) history.pushState(null, '', `?doc=${encodeURIComponent(id)}`);
+  else if (!keepUrl && new URLSearchParams(location.search).get('doc') !== id) history.replaceState(null, '', `?doc=${encodeURIComponent(id)}`);
+  await loadOpenCC();
+  document.body.className = 'reader';
+  document.title = showTitle(doc.title) + '｜主恢復信息文字閱讀';
+  main.innerHTML = `
+    <div class="reader-head">
+      <a class="back" href="./">← 書架</a>
+      <span class="chip">${doc.mode === 'outline' ? '綱目' : '信息'}</span>
+      <span class="chip muted-chip">${esc(doc.kind || '')}</span>
+    </div>
+    <article class="reader-article doc" id="article" lang="zh-Hant"></article>
+    <p class="src hint">${doc.url ? `來源：<a href="${esc(doc.url)}" target="_blank" rel="noopener">${esc(doc.url)}</a>` : `來源：${esc(doc.source || doc.kind || '')}`}</p>`;
+  paintArticle(doc);
+  mountToolbar(doc);
+  if (location.hash) setTimeout(() => { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }, 60);
+}
+
+function convFn() {
+  return t => {
+    let s = t;
+    if (prefs.wording) s = ministryWording(s).text;
+    if (prefs.script === 's') s = t2s(s);
+    return s;
+  };
+}
+
+function paintArticle(doc) {
+  const art = $('#article');
+  const blocks = buildBlocks(doc.text.split('\n'), doc.mode);
+  art.innerHTML = renderBlocks(blocks, { conv: convFn() });
+  art.dataset.mode = doc.mode;
+  art.querySelectorAll('.anc').forEach(b => b.addEventListener('click', async e => {
+    e.stopPropagation();
+    const link = location.href.split('#')[0] + '#' + b.dataset.anchor;
+    history.replaceState(null, '', '#' + b.dataset.anchor);
+    toast((await copyText(link)) ? '已複製這一段的連結' : link);
+  }));
+  cleanupNav();
+  document.querySelectorAll('.outline-nav,.onav-fab,.onav-backdrop,.onav-drawer').forEach(n => n.remove());
+  document.body.classList.remove('has-onav');
+  cleanupNav = mountOutlineNav(art, {}) || (() => {});
+  return blocks;
+}
+
+function mountToolbar(doc) {
+  $('#navbottom')?.remove(); $('#sheet')?.remove();
+  const bar = document.createElement('nav');
+  bar.id = 'navbottom'; bar.setAttribute('aria-label', '閱讀工具');
+  bar.innerHTML = `
+    <button type="button" data-a="minus" aria-label="字變小">A−</button>
+    <button type="button" data-a="plus" aria-label="字變大">A＋</button>
+    <button type="button" data-a="font" aria-label="切換字型">${prefs.font === 'kai' ? '楷' : '明'}</button>
+    <button type="button" data-a="script" aria-label="切換繁簡">${prefs.script === 's' ? '简' : '繁'}</button>
+    <button type="button" data-a="theme" aria-label="切換底色">底色</button>
+    <button type="button" data-a="top" aria-label="回到最上面">↑</button>
+    <button type="button" data-a="more" aria-label="更多功能" aria-expanded="false">⋯</button>`;
+  document.body.append(bar);
+  const sheet = document.createElement('div');
+  sheet.id = 'sheet'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', '更多功能');
+  sheet.innerHTML = `
+    <div class="sheet-body">
+      <div class="sheet-row"><span>排版</span>
+        <div class="seg"><button type="button" data-mode="outline">綱目</button><button type="button" data-mode="message">信息</button></div></div>
+      <div class="sheet-row"><span>行距</span>
+        <div class="seg"><button type="button" data-lh="1.6">緊</button><button type="button" data-lh="1.85">中</button><button type="button" data-lh="2.1">鬆</button></div></div>
+      <div class="sheet-row"><span>職事用字（着、裏、甚麼…）</span>
+        <div class="seg"><button type="button" data-wording="1">套用</button><button type="button" data-wording="0">照原文</button></div></div>
+      <div class="sheet-grid">
+        <button type="button" data-a="edit">校對文字</button>
+        <button type="button" data-a="copy">複製全文</button>
+        <button type="button" data-a="txt">下載 TXT</button>
+        <button type="button" data-a="html">下載閱讀頁</button>
+        <button type="button" data-a="print">列印／存成 PDF</button>
+        ${doc.url ? '<button type="button" data-a="share">複製分享連結</button>' : ''}
+        <button type="button" data-a="delete" class="danger">從書架刪除</button>
+      </div>
+      <button type="button" class="btn sheet-close" data-a="close">關閉</button>
+    </div>`;
+  document.body.append(sheet);
+  const syncSeg = () => {
+    sheet.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === doc.mode));
+    sheet.querySelectorAll('[data-lh]').forEach(b => b.classList.toggle('on', +b.dataset.lh === +prefs.lh));
+    sheet.querySelectorAll('[data-wording]').forEach(b => b.classList.toggle('on', (b.dataset.wording === '1') === !!prefs.wording));
+  };
+  syncSeg();
+  const openSheet = on => { sheet.hidden = !on; bar.querySelector('[data-a="more"]').setAttribute('aria-expanded', String(on)); };
+  const act = async a => {
+    const keepTop = () => { const el = [...document.querySelectorAll('#article > *')].find(n => n.getBoundingClientRect().bottom > 60); return () => el && el.scrollIntoView({ block: 'start' }); };
+    switch (a) {
+      case 'minus': case 'plus': {
+        const back = keepTop();
+        prefs.size = Math.max(14, Math.min(36, prefs.size + (a === 'plus' ? 2 : -2))); savePrefs(); applyPrefs(); back();
+        toast(`字體 ${prefs.size}px`); break;
+      }
+      case 'font': prefs.font = prefs.font === 'kai' ? 'serif' : 'kai'; savePrefs(); applyPrefs(); bar.querySelector('[data-a="font"]').textContent = prefs.font === 'kai' ? '楷' : '明'; break;
+      case 'script': prefs.script = prefs.script === 's' ? 't' : 's'; savePrefs(); paintArticle(doc); bar.querySelector('[data-a="script"]').textContent = prefs.script === 's' ? '简' : '繁'; break;
+      case 'theme': {
+        const order = ['paper', 'white', 'sepia', 'night'];
+        prefs.theme = order[(order.indexOf(prefs.theme) + 1) % order.length]; savePrefs(); applyPrefs();
+        toast({ paper: '米白紙', white: '純白', sepia: '護眼黃', night: '夜間' }[prefs.theme]); break;
+      }
+      case 'top': window.scrollTo({ top: 0, behavior: 'smooth' }); break;
+      case 'more': openSheet(sheet.hidden); break;
+      case 'close': openSheet(false); break;
+      case 'edit': openSheet(false); openEditor(doc); break;
+      case 'copy': { const ok = await copyText(blocksToPlain(currentBlocks(doc))); toast(ok ? '已複製全文' : '複製失敗'); openSheet(false); break; }
+      case 'txt': download(safeName(showTitle(doc.title)) + '.txt', blocksToPlain(currentBlocks(doc))); openSheet(false); break;
+      case 'html': download(safeName(showTitle(doc.title)) + '.html', await standaloneHtml(doc), 'text/html;charset=utf-8'); openSheet(false); break;
+      case 'print': openSheet(false); setTimeout(() => window.print(), 100); break;
+      case 'share': {
+        const link = location.origin + location.pathname + '?url=' + encodeURIComponent(doc.url);
+        if (navigator.share) { try { await navigator.share({ title: doc.title, url: link }); break; } catch {} }
+        toast((await copyText(link)) ? '已複製分享連結' : link); openSheet(false); break;
+      }
+      case 'delete':
+        if (confirm(`從書架刪除「${doc.title}」？`)) { saveLibrary(library().filter(x => x.id !== doc.id)); location.href = './'; }
+        break;
+    }
+  };
+  bar.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) act(b.dataset.a); });
+  sheet.addEventListener('click', e => {
+    if (e.target === sheet) return openSheet(false);
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.a) return act(b.dataset.a);
+    if (b.dataset.mode) { doc.mode = b.dataset.mode; doc.updated = Date.now(); putDoc(doc); paintArticle(doc); $('.reader-head .chip').textContent = doc.mode === 'outline' ? '綱目' : '信息'; }
+    if (b.dataset.lh) { prefs.lh = +b.dataset.lh; savePrefs(); applyPrefs(); }
+    if (b.dataset.wording) { prefs.wording = b.dataset.wording === '1'; savePrefs(); paintArticle(doc); }
+    syncSeg();
+  });
+}
+
+function currentBlocks(doc) {
+  const conv = convFn();
+  return buildBlocks(doc.text.split('\n'), doc.mode).map(b => ({ ...b, label: b.label && conv(b.label), runs: b.runs.map(r => ({ ...r, t: conv(r.t) })) }));
+}
+
+function openEditor(doc) {
+  const box = document.createElement('div');
+  box.className = 'modal-wrap';
+  box.innerHTML = `
+    <div class="modal" role="dialog" aria-label="校對文字">
+      <h3>校對文字</h3>
+      <p class="hint">一行一段。綱目的點用「壹、一、1.、a.」開頭；要當小標題的行前面加「### 」，篇題加「## 」。</p>
+      <textarea class="doc-edit" spellcheck="false"></textarea>
+      <div class="row end"><button class="btn" data-x="cancel" type="button">取消</button><button class="btn primary" data-x="save" type="button">儲存</button></div>
+    </div>`;
+  document.body.append(box);
+  const ta = box.querySelector('textarea');
+  ta.value = doc.text;
+  ta.focus();
+  box.addEventListener('click', e => {
+    const x = e.target.closest('[data-x]')?.dataset.x;
+    if (e.target === box || x === 'cancel') box.remove();
+    if (x === 'save') {
+      doc.text = ta.value.split('\n').map(s => s.replace(/\s+$/, '')).filter(Boolean).join('\n');
+      doc.title = guessTitle(doc.text.split('\n'), doc.title);
+      doc.updated = Date.now(); putDoc(doc); box.remove(); paintArticle(doc); toast('已儲存');
+    }
+  });
+}
+
+/** 下載用的單一 HTML 檔：內含樣式與文章，離線也能看、可以傳給別人 */
+async function standaloneHtml(doc) {
+  const css = await Promise.all(['css/app.css'].map(p => fetch(p).then(r => r.text()).catch(() => ''))).then(a => a.join('\n'));
+  const art = renderBlocks(buildBlocks(doc.text.split('\n'), doc.mode), { conv: convFn() });
+  return `<!doctype html><html lang="zh-Hant" data-theme="${prefs.theme}" data-font="${prefs.font}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(doc.title)}</title>
+<style>${css.replace(/url\(\.\.\/icons\/emblem\.svg\)/g, 'none')}
+:root{--read-size:${prefs.size}px;--read-lh:${prefs.lh}} .anc{display:none} #mini{position:fixed;right:12px;bottom:12px;display:flex;gap:6px}
+#mini button{min-width:44px;min-height:44px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:700 16px var(--ui)}</style></head>
+<body class="reader standalone"><main class="page reader"><article class="reader-article doc" data-mode="${doc.mode}">${art}</article>
+<p class="src hint">由「主恢復信息文字閱讀」整理${doc.url ? `・來源：${esc(doc.url)}` : ''}</p></main>
+<div id="mini"><button onclick="z(-2)" aria-label="字變小">A−</button><button onclick="z(2)" aria-label="字變大">A＋</button></div>
+<script>function z(d){var r=document.documentElement,s=parseFloat(getComputedStyle(r).getPropertyValue('--read-size'))||19;r.style.setProperty('--read-size',Math.max(14,Math.min(36,s+d))+'px')}</script>
+</body></html>`;
+}
+
+/* ---------- 安裝到手機主畫面 ---------- */
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+function setupInstall() {
+  const btn = $('#install'), hint = $('#installhint');
+  if (!btn) return;
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) { btn.closest('.install-wrap').hidden = true; return; }
+  btn.addEventListener('click', async () => {
+    if (installEvt) { installEvt.prompt(); try { await installEvt.userChoice; } catch {} installEvt = null; return; }
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    hint.hidden = false;
+    hint.textContent = ios
+      ? 'iPhone／iPad：請用 Safari 打開這個網頁，點下方的「分享」按鈕，再選「加入主畫面」。'
+      : 'Android：請點瀏覽器右上角「⋮」選單，再選「安裝應用程式」或「加到主畫面」。電腦版 Chrome：網址列右邊的安裝圖示。';
+  });
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

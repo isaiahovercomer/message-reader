@@ -1,0 +1,153 @@
+// 讀入來源：PDF、Word（.docx）、TXT／Markdown、HTML、圖片、網址、貼上的文字 → { lines, title, kind }
+import { docxText } from './docx-read.js';
+import { joinGeometricLines, textToLines, markdownToLines, htmlToLines, normalizeLine } from './clean.js';
+import { ocrImage, ocrLoaded } from './ocr.js';
+
+let pdfLoading;
+function pdfLib() {
+  pdfLoading = pdfLoading || new Promise((res, rej) => {
+    if (window.pdfjsLib) return res(window.pdfjsLib);
+    const s = document.createElement('script');
+    s.src = new URL('../vendor/pdfjs/pdf.min.js', import.meta.url).href;
+    s.onload = () => {
+      const p = window.pdfjsLib;
+      if (!p) return rej(new Error('無法載入 PDF 元件'));
+      p.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href;
+      res(p);
+    };
+    s.onerror = () => { pdfLoading = null; rej(new Error('無法載入 PDF 元件，請檢查網路')); };
+    document.head.appendChild(s);
+  });
+  return pdfLoading;
+}
+
+/** PDF 一頁的文字 → 有座標的行（依高度分行、依左右排序） */
+function pdfPageLines(content, viewport) {
+  const items = content.items.filter(it => it.str && it.str.trim()).map(it => {
+    const t = it.transform;
+    const h = Math.hypot(t[2], t[3]) || it.height || 10;
+    const x0 = t[4], y = viewport.height - t[5];
+    return { str: it.str, x0, x1: x0 + (it.width || h * it.str.length), y, h };
+  }).sort((a, b) => a.y - b.y || a.x0 - b.x0);
+  const lines = [];
+  for (const it of items) {
+    const line = lines.find(l => Math.abs(l.y - it.y) < Math.min(l.h, it.h) * 0.5);
+    if (line) { line.items.push(it); line.h = Math.max(line.h, it.h); }
+    else lines.push({ y: it.y, h: it.h, items: [it] });
+  }
+  lines.sort((a, b) => a.y - b.y);
+  return lines.map(l => {
+    l.items.sort((a, b) => a.x0 - b.x0);
+    let text = '';
+    l.items.forEach((it, i) => {
+      if (i) {
+        const gap = it.x0 - l.items[i - 1].x1;
+        const ascii = /[A-Za-z0-9,.;:]$/.test(text) && /^[A-Za-z0-9(]/.test(it.str);
+        text += gap > l.h * 0.8 ? '　' : (gap > l.h * 0.15 && ascii) ? ' ' : '';
+      }
+      text += it.str;
+    });
+    return { text, x0: l.items[0].x0, x1: Math.max(...l.items.map(x => x.x1)), h: l.h };
+  });
+}
+
+const OCR_NOTE = '第一次辨識要先下載辨識模型（約 45MB），請稍候；之後就不用再下載。';
+
+async function readPdf(file, progress) {
+  const pdfjs = await pdfLib();
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pages = [];
+  let ocrPages = 0;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    progress((i - 1) / pdf.numPages, `讀取第 ${i}／${pdf.numPages} 頁`);
+    const page = await pdf.getPage(i);
+    const viewport = page.getViewport({ scale: 1 });
+    const lines = pdfPageLines(await page.getTextContent(), viewport);
+    const chars = lines.reduce((n, l) => n + l.text.replace(/\s/g, '').length, 0);
+    if (chars >= 24) { pages.push({ lines }); continue; }
+    // 掃描頁：畫成圖再 OCR
+    ocrPages++;
+    progress((i - 1) / pdf.numPages, `第 ${i}／${pdf.numPages} 頁是掃描圖，用 OCR 辨識中…${ocrLoaded() ? '' : OCR_NOTE}`);
+    const scale = Math.min(2.5, 1800 / Math.max(1, viewport.width));
+    const vp = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    pages.push({ lines: await ocrImage(canvas) });
+    canvas.width = canvas.height = 0;
+  }
+  try { pdf.destroy(); } catch {}
+  return { lines: joinGeometricLines(pages), ocrPages, pageCount: pdf.numPages };
+}
+
+/** 文字檔：先試 UTF-8，不是就當 Big5（台灣常見的舊 TXT） */
+async function readTextFile(file) {
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, ''); }
+  catch { try { return new TextDecoder('big5').decode(buf); } catch { return new TextDecoder().decode(buf); } }
+}
+
+const baseName = name => String(name || '').replace(/\.[^.]+$/, '');
+
+export async function readFile(file, progress = () => {}) {
+  const name = file.name || '';
+  const ext = (name.match(/\.([^.]+)$/) || [])[1]?.toLowerCase() || '';
+  const type = file.type || '';
+  if (ext === 'pdf' || type === 'application/pdf') {
+    const r = await readPdf(file, progress);
+    return { lines: r.lines, title: baseName(name), kind: r.ocrPages ? `PDF（${r.ocrPages} 頁 OCR）` : 'PDF' };
+  }
+  if (ext === 'docx') {
+    progress(0.3, '讀取 Word 檔');
+    const { text } = await docxText(file);
+    return { lines: text.split('\n').map(normalizeLine).filter(Boolean), title: baseName(name), kind: 'Word' };
+  }
+  if (ext === 'doc') throw new Error('舊版 Word（.doc）讀不到，請在 Word 另存成 .docx 或 PDF 再選一次。');
+  if (/^image\//.test(type) || /^(png|jpe?g|webp|bmp|gif|heic)$/.test(ext)) {
+    progress(0.2, `用 OCR 辨識圖片文字…${ocrLoaded() ? '' : OCR_NOTE}`);
+    const lines = await ocrImage(file);
+    return { lines: joinGeometricLines([{ lines }]), title: baseName(name), kind: '圖片（OCR）' };
+  }
+  if (ext === 'html' || ext === 'htm' || type === 'text/html') {
+    const r = htmlToLines(await readTextFile(file));
+    return { lines: r.lines, title: r.title || baseName(name), kind: '網頁檔' };
+  }
+  if (ext === 'md' || ext === 'markdown') {
+    const r = markdownToLines(await readTextFile(file));
+    return { lines: r.lines, title: baseName(name), kind: 'Markdown' };
+  }
+  if (ext === 'txt' || /^text\//.test(type) || !ext) {
+    return { lines: textToLines(await readTextFile(file)), title: baseName(name), kind: 'TXT' };
+  }
+  throw new Error(`不支援「.${ext}」檔。可以用 PDF、Word（.docx）、TXT、圖片或網頁檔。`);
+}
+
+/** 好幾張圖片（例如手機拍的綱目照片）一起辨識，依選取順序接成一份 */
+export async function readImages(files, progress = () => {}) {
+  const pages = [];
+  for (let i = 0; i < files.length; i++) {
+    progress(i / files.length, `辨識第 ${i + 1}／${files.length} 張圖片…${ocrLoaded() ? '' : OCR_NOTE}`);
+    pages.push({ lines: await ocrImage(files[i]) });
+  }
+  return { lines: joinGeometricLines(pages), title: baseName(files[0]?.name), kind: `圖片 ${files.length} 張（OCR）` };
+}
+
+/** 網址：透過 r.jina.ai 讀取網頁正文（它允許跨網域讀取）；PDF 網址也可以 */
+export async function readUrl(url, progress = () => {}) {
+  let u;
+  try { u = new URL(url.trim()); } catch { throw new Error('網址格式不對，請貼上以 https:// 開頭的完整網址。'); }
+  if (!/^https?:$/.test(u.protocol)) throw new Error('只能讀 http 或 https 的網址。');
+  progress(0.3, '讀取網頁內容…');
+  const res = await fetch('https://r.jina.ai/' + u.href, { headers: { 'X-Return-Format': 'markdown', 'X-Remove-Selector': 'nav, header, footer, .button, #navbottom, .tabs, script, style' } });
+  if (!res.ok) throw new Error(`讀不到這個網址（${res.status}）。可以把網頁另存成檔案，或複製全文貼上。`);
+  const md = await res.text();
+  const r = markdownToLines(md);
+  if (!r.lines.length) throw new Error('這個網址讀不到文字內容。');
+  return { lines: r.lines, title: r.title || u.hostname, kind: '網址' };
+}
+
+export function readPasted(text) {
+  return { lines: textToLines(text), title: '', kind: '貼上的文字' };
+}

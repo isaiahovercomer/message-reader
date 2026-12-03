@@ -1,0 +1,16 @@
+{
+  "name": "主恢復信息文字閱讀",
+  "short_name": "信息閱讀",
+  "description": "PDF、Word、TXT、照片、網址 → 照 LSM 綱目規則排版的閱讀頁",
+  "lang": "zh-Hant",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF6EE",
+  "theme_color": "#2F3343",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

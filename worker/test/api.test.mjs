@@ -49,3 +49,41 @@ test('每小時新增上限', async () => {
   for (let i = 0; i < 60; i++) assert.equal((await worker.fetch(req('POST', '/api/docs', { body: { text: 't' + i } }), e)).status, 201);
   assert.equal((await worker.fetch(req('POST', '/api/docs', { body: { text: 'over' } }), e)).status, 429);
 });
+
+/* ---------- 1.1.0：LINE 登入 ---------- */
+const envLogin = () => ({ ...env(), verifyIdToken: async t => (t === 'tok-A' ? { sub: 'UA', name: '甲', picture: '' } : t === 'tok-B' ? { sub: 'UB', name: '乙', picture: '' } : null) });
+const kvDel = e => { e.DOCS.delete = async k => { e.DOCS._m.delete(k); }; return e; };
+const authed = (method, path, sess, opts = {}) => { const r = req(method, path, opts); r.headers.set('Authorization', 'Bearer ' + sess); return r; };
+async function login(e, tok) { const r = await worker.fetch(req('POST', '/api/session', { body: { idToken: tok } }), e); return (await r.json()).session; }
+
+test('登入、上傳者在別的裝置也能改、別人不能改', async () => {
+  const e = kvDel(envLogin());
+  assert.equal((await worker.fetch(req('POST', '/api/session', { body: { idToken: 'bad' } }), e)).status, 401);
+  const a1 = await login(e, 'tok-A'), a2 = await login(e, 'tok-A'), b = await login(e, 'tok-B');
+  const { id } = await (await worker.fetch(authed('POST', '/api/docs', a1, { body: { title: '甲的', text: '壹　一' } }), e)).json();
+  // 另一台裝置（新的通行證、沒有鑰匙）
+  assert.equal((await worker.fetch(authed('PUT', '/api/docs/' + id, a2, { body: { title: '甲的', text: '壹　改' } }), e)).status, 200);
+  assert.equal((await worker.fetch(authed('PUT', '/api/docs/' + id, b, { body: { title: 'x', text: 'y' } }), e)).status, 403);
+  const me = await (await worker.fetch(authed('GET', '/api/me', a2), e)).json();
+  assert.deepEqual(me.docs.map(d => d.id), [id]);
+  assert.equal((await (await worker.fetch(authed('GET', '/api/docs/' + id, a2), e)).json()).mine, true);
+  assert.equal((await (await worker.fetch(authed('GET', '/api/docs/' + id, b), e)).json()).mine, false);
+  const pub = await (await worker.fetch(req('GET', '/api/docs/' + id), e)).json();
+  assert.equal(pub.ownerId, undefined); assert.equal(pub.mine, false);
+});
+
+test('登入前分享的文件可以認領；登出後通行證失效；刪除', async () => {
+  const e = kvDel(envLogin());
+  const { id, key } = await (await worker.fetch(req('POST', '/api/docs', { body: { title: '舊的', text: '壹　舊' } }), e)).json();
+  const a = await login(e, 'tok-A');
+  assert.equal((await worker.fetch(authed('POST', `/api/docs/${id}/claim`, a), e)).status, 403);      // 沒鑰匙不能認領
+  assert.equal((await worker.fetch(authed('POST', `/api/docs/${id}/claim`, a, { key }), e)).status, 200);
+  const b = await login(e, 'tok-B');
+  assert.equal((await worker.fetch(authed('POST', `/api/docs/${id}/claim`, b, { key }), e)).status, 403); // 已經是甲的
+  assert.equal((await (await worker.fetch(authed('GET', '/api/me', a), e)).json()).docs.length, 1);
+  assert.equal((await worker.fetch(authed('DELETE', '/api/docs/' + id, b), e)).status, 403);
+  assert.equal((await worker.fetch(authed('DELETE', '/api/docs/' + id, a), e)).status, 200);
+  assert.equal((await (await worker.fetch(authed('GET', '/api/me', a), e)).json()).docs.length, 0);
+  await worker.fetch(authed('DELETE', '/api/session', a), e);
+  assert.equal((await worker.fetch(authed('GET', '/api/me', a), e)).status, 401);
+});

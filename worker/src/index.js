@@ -1,9 +1,13 @@
 // message-reader-api：存放分享的信息文件，給每份文件一個短連結（?s=ID）。
-// 讀取公開；新增要從允許的網站送出；修改要帶建立時拿到的修改鑰匙（只存雜湊）。
+// 讀取公開；新增要從允許的網站送出；修改要帶建立時拿到的修改鑰匙（只存雜湊），
+// 或用 LINE 登入的上傳者本人（任何裝置都可以）。
+// 1.1.0：LINE 登入（LIFF ID token → 本服務的 60 天通行證）、文件記上傳者、「我的文件」清單、認領舊文件、刪除。
 const MAX_TEXT = 1_000_000;      // 一份文件最多約 100 萬字
 const MAX_TITLE = 200;
 const RATE_PER_HOUR = 60;        // 每個 IP 每小時最多新增 60 份
 const ID_LEN = 10;
+const SESSION_DAYS = 60;
+const MAX_OWNED = 1000;
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers },
@@ -22,7 +26,7 @@ const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 function cors(req, env, write) {
   const origin = req.headers.get('Origin') || '';
   const allowed = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
-  const h = { 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Edit-Key', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
+  const h = { 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Edit-Key, Authorization', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
   if (!write) h['Access-Control-Allow-Origin'] = '*';
   else if (allowed.includes(origin)) h['Access-Control-Allow-Origin'] = origin;
   return h;
@@ -46,6 +50,41 @@ async function rateOk(env, ip) {
   return true;
 }
 
+/* ---------- LINE 登入 ---------- */
+/** 向 LINE 驗證 ID token（client_id＝LINE Login channel ID）；測試時可用 env.verifyIdToken 取代 */
+async function verifyIdToken(env, idToken) {
+  if (typeof env.verifyIdToken === 'function') return env.verifyIdToken(idToken);
+  const r = await fetch('https://api.line.me/oauth2/v2.1/verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ id_token: idToken, client_id: env.LINE_CHANNEL_ID || '' }),
+  });
+  if (!r.ok) return null;
+  const d = await r.json();
+  return d && d.sub ? { sub: d.sub, name: d.name || '', picture: d.picture || '' } : null;
+}
+/** Authorization: Bearer <通行證> → { sub, name, picture } 或 null */
+async function sessionOf(req, env) {
+  const m = (req.headers.get('Authorization') || '').match(/^Bearer\s+([A-Za-z0-9]{20,64})$/);
+  if (!m) return null;
+  const raw = await env.DOCS.get('sess:' + await sha256(m[1]));
+  return raw ? JSON.parse(raw) : null;
+}
+async function ownedList(env, sub) { return JSON.parse((await env.DOCS.get('owner:' + sub)) || '[]'); }
+async function addOwned(env, sub, id) {
+  const list = (await ownedList(env, sub)).filter(x => x !== id);
+  list.unshift(id);
+  await env.DOCS.put('owner:' + sub, JSON.stringify(list.slice(0, MAX_OWNED)));
+}
+async function removeOwned(env, sub, id) {
+  await env.DOCS.put('owner:' + sub, JSON.stringify((await ownedList(env, sub)).filter(x => x !== id)));
+}
+/** 可以修改：帶對的修改鑰匙，或登入的人就是上傳者 */
+async function mayEdit(req, old, me) {
+  const key = req.headers.get('X-Edit-Key');
+  if (key && (await sha256(key)) === old.keyHash) return true;
+  return !!(me && old.ownerId && me.sub === old.ownerId);
+}
+
 /** 給 LINE 等預覽用的小頁：標題寫進 og:title，再轉到閱讀頁 */
 function previewPage(env, id, doc) {
   const app = (env.APP_URL || '') + '?s=' + encodeURIComponent(id);
@@ -62,43 +101,106 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
-    const write = req.method === 'POST' || req.method === 'PUT';
+    const write = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req, env, (req.headers.get('Access-Control-Request-Method') || '') !== 'GET') });
     const h = cors(req, env, write);
+    const deny = () => json({ error: '不允許的來源' }, 403, h);
     try {
       if (path === '/health') return json({ ok: true, version: env.VERSION || '' }, 200, h);
 
+      /* 登入：LIFF 的 ID token 換成本服務的通行證（60 天） */
+      if (path === '/api/session' && req.method === 'POST') {
+        if (!h['Access-Control-Allow-Origin']) return deny();
+        const body = await req.json().catch(() => null);
+        if (!body || typeof body.idToken !== 'string') return json({ error: '缺少登入資料' }, 400, h);
+        const me = await verifyIdToken(env, body.idToken);
+        if (!me) return json({ error: 'LINE 登入驗證失敗，請重新登入' }, 401, h);
+        const token = randomId(40);
+        await env.DOCS.put('sess:' + await sha256(token), JSON.stringify({ ...me, at: Date.now() }), { expirationTtl: SESSION_DAYS * 86400 });
+        return json({ session: token, me: { name: me.name, picture: me.picture } }, 200, h);
+      }
+      if (path === '/api/session' && req.method === 'DELETE') {
+        const m = (req.headers.get('Authorization') || '').match(/^Bearer\s+([A-Za-z0-9]{20,64})$/);
+        if (m) await env.DOCS.delete('sess:' + await sha256(m[1]));
+        return json({ ok: true }, 200, h);
+      }
+      /* 我的文件：登入的人上傳過的文件清單（換裝置也看得到） */
+      if (path === '/api/me' && req.method === 'GET') {
+        const me = await sessionOf(req, env);
+        if (!me) return json({ error: '請先登入' }, 401, h);
+        const docs = [];
+        for (const id of await ownedList(env, me.sub)) {
+          const raw = await env.DOCS.get('doc:' + id);
+          if (!raw) continue;
+          const d = JSON.parse(raw);
+          docs.push({ id, title: d.title, mode: d.mode, updated: d.updated, created: d.created });
+        }
+        return json({ me: { name: me.name, picture: me.picture }, docs }, 200, { ...h, 'Cache-Control': 'no-store' });
+      }
+
       if (path === '/api/docs' && req.method === 'POST') {
-        if (!h['Access-Control-Allow-Origin']) return json({ error: '不允許的來源' }, 403, h);
+        if (!h['Access-Control-Allow-Origin']) return deny();
         const ip = req.headers.get('CF-Connecting-IP') || 'local';
         if (!(await rateOk(env, ip))) return json({ error: '分享太頻繁，請稍後再試' }, 429, h);
         const body = await req.json().catch(() => null);
         const bad = validDoc(body); if (bad) return json({ error: bad }, 400, h);
+        const me = await sessionOf(req, env);
         let id; for (let k = 0; k < 5; k++) { id = randomId(); if (!(await env.DOCS.get('doc:' + id))) break; }
         const key = randomId(24);
         const now = new Date().toISOString();
-        await env.DOCS.put('doc:' + id, JSON.stringify({ ...pick(body), created: now, updated: now, keyHash: await sha256(key) }));
-        return json({ id, key, updated: now }, 201, h);
+        await env.DOCS.put('doc:' + id, JSON.stringify({ ...pick(body), created: now, updated: now, keyHash: await sha256(key), ...(me ? { ownerId: me.sub } : {}) }));
+        if (me) await addOwned(env, me.sub, id);
+        return json({ id, key, updated: now, mine: !!me }, 201, h);
       }
 
-      const m = path.match(/^\/api\/docs\/([A-Za-z0-9]{6,16})$/);
-      if (m && req.method === 'GET') {
+      const m = path.match(/^\/api\/docs\/([A-Za-z0-9]{6,16})(\/claim)?$/);
+      if (m && !m[2] && req.method === 'GET') {
         const raw = await env.DOCS.get('doc:' + m[1]);
         if (!raw) return json({ error: '找不到這份文件' }, 404, h);
-        const { keyHash, ...doc } = JSON.parse(raw);
-        return json({ id: m[1], ...doc }, 200, { ...h, 'Cache-Control': 'no-cache' });
+        const { keyHash, ownerId, ...doc } = JSON.parse(raw);
+        const me = req.headers.get('Authorization') ? await sessionOf(req, env) : null;
+        return json({ id: m[1], ...doc, mine: !!(me && ownerId && me.sub === ownerId) }, 200, { ...h, 'Cache-Control': 'no-cache' });
       }
-      if (m && req.method === 'PUT') {
-        if (!h['Access-Control-Allow-Origin']) return json({ error: '不允許的來源' }, 403, h);
+      if (m && !m[2] && req.method === 'PUT') {
+        if (!h['Access-Control-Allow-Origin']) return deny();
         const raw = await env.DOCS.get('doc:' + m[1]);
         if (!raw) return json({ error: '找不到這份文件' }, 404, h);
         const old = JSON.parse(raw);
-        if (!req.headers.get('X-Edit-Key') || (await sha256(req.headers.get('X-Edit-Key'))) !== old.keyHash) return json({ error: '沒有修改權限' }, 403, h);
+        const me = await sessionOf(req, env);
+        if (!(await mayEdit(req, old, me))) return json({ error: '沒有修改權限' }, 403, h);
         const body = await req.json().catch(() => null);
         const bad = validDoc(body); if (bad) return json({ error: bad }, 400, h);
         const now = new Date().toISOString();
-        await env.DOCS.put('doc:' + m[1], JSON.stringify({ ...pick(body), created: old.created, updated: now, keyHash: old.keyHash }));
+        // 帶鑰匙的上傳者第一次登入後修改：順便記上上傳者
+        const ownerId = old.ownerId || (me ? me.sub : undefined);
+        await env.DOCS.put('doc:' + m[1], JSON.stringify({ ...pick(body), created: old.created, updated: now, keyHash: old.keyHash, ...(ownerId ? { ownerId } : {}) }));
+        if (ownerId && !old.ownerId) await addOwned(env, ownerId, m[1]);
         return json({ id: m[1], updated: now }, 200, h);
+      }
+      /* 認領：登入前用鑰匙分享的文件，登入後記到自己名下 */
+      if (m && m[2] && req.method === 'POST') {
+        if (!h['Access-Control-Allow-Origin']) return deny();
+        const me = await sessionOf(req, env);
+        if (!me) return json({ error: '請先登入' }, 401, h);
+        const raw = await env.DOCS.get('doc:' + m[1]);
+        if (!raw) return json({ error: '找不到這份文件' }, 404, h);
+        const old = JSON.parse(raw);
+        if (old.ownerId && old.ownerId !== me.sub) return json({ error: '這份文件屬於別人' }, 403, h);
+        if (!(await mayEdit(req, old, me))) return json({ error: '沒有修改權限' }, 403, h);
+        if (!old.ownerId) await env.DOCS.put('doc:' + m[1], JSON.stringify({ ...old, ownerId: me.sub }));
+        await addOwned(env, me.sub, m[1]);
+        return json({ id: m[1], mine: true }, 200, h);
+      }
+      if (m && !m[2] && req.method === 'DELETE') {
+        if (!h['Access-Control-Allow-Origin']) return deny();
+        const raw = await env.DOCS.get('doc:' + m[1]);
+        if (!raw) return json({ ok: true }, 200, h);
+        const old = JSON.parse(raw);
+        const me = await sessionOf(req, env);
+        if (!(await mayEdit(req, old, me))) return json({ error: '沒有刪除權限' }, 403, h);
+        await env.DOCS.delete('doc:' + m[1]);
+        if (old.ownerId) await removeOwned(env, old.ownerId, m[1]);
+        return json({ ok: true }, 200, h);
       }
 
       const s = path.match(/^\/s\/([A-Za-z0-9]{6,16})$/);

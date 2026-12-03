@@ -234,3 +234,17 @@ html.editing-open, html.editing-open body { overflow: hidden; }
 .shelf-item .xbtn { text-decoration: none; color: var(--fg); white-space: nowrap; }
 .shelf-item a.xbtn { flex: 0 0 auto; display: inline-block; font-size: 14px; }
 .shelf-item .ro { font-size: 13px; white-space: nowrap; }
+/* 右上角 LINE 帳號 */
+.acct { margin-left: auto; position: relative; }
+.acct-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px 4px 4px; border-radius: 99px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.08); color: var(--chrome-fg); cursor: pointer; font-size: 14px; max-width: 46vw; }
+.acct-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-btn img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+.acct-btn.login { padding: 4px 12px; background: #06C755; border-color: #06C755; color: #fff; font-weight: 700; }
+.line-ico { font: 800 11px var(--ui); background: #fff; color: #06C755; border-radius: 6px; padding: 1px 4px; }
+.acct-menu { position: absolute; right: 0; top: calc(100% + 6px); width: 260px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.15); z-index: 40; }
+.acct-menu[hidden] { display: none; }
+.acct-menu .btn { width: 100%; }
+.top { gap: 8px; }
+.brand-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 380px) { .brand-text { font-size: 14px; } }
+@media print { .acct { display: none !important; } }

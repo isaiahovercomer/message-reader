@@ -2,7 +2,8 @@
 // 圖卡：預覽圖、文件標題、簡介、「開啟閱讀」「加到手機主畫面」按鈕、「轉傳給其他群組或朋友」連結。
 import { fetchShared, docLink } from './share.js';
 
-export const LIFF_ID = '';   // LINE Developers「活動報名」channel 裏的 LIFF（端點應為 https://message-reader.pages.dev/；尚未填 LIFF ID）
+const DEFAULT_LIFF_ID = '2012412693-VthtD7sv';   // LINE Developers「活動報名」channel 裏的 LIFF（端點 https://message-reader.pages.dev/）
+export const LIFF_ID = (() => { try { return localStorage.getItem('mr.liff') || DEFAULT_LIFF_ID; } catch { return DEFAULT_LIFF_ID; } })();
 const APP = 'https://message-reader.pages.dev/';
 const THEME = { btn: '#2F3343', notch: '#C49356', paper: '#FFFDF8', ink: '#2F3343', muted: '#67645F', line: '#E4DCCC' };
 
@@ -58,7 +59,7 @@ export function cardPreview(doc, id) {
 }
 
 let sdk;
-function loadLiffSdk() {
+export function loadLiffSdk() {
   sdk = sdk || new Promise((res, rej) => {
     if (window.liff) return res(window.liff);
     const s = document.createElement('script');

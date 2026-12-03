@@ -41,6 +41,8 @@ pdf.js（Apache-2.0）、opencc-js（MIT）。
 - `GET /api/docs/:id`：讀取（公開）
 - `PUT /api/docs/:id`（標頭 `X-Edit-Key`）：分享者校對後更新同一個連結
 - `GET /s/:id`：帶 og:title 的預覽頁，轉到閱讀頁
+- 1.1.0 LINE 登入：`POST /api/session`（LIFF ID token → 60 天通行證，向 LINE 驗證，client_id＝LINE_CHANNEL_ID 2012412693）、`DELETE /api/session`、`GET /api/me`（我的文件）、`POST /api/docs/:id/claim`（用鑰匙認領登入前分享的文件）、`DELETE /api/docs/:id`；上傳者登入後在任何裝置都能 PUT
+- LIFF：`2012412693-VthtD7sv`（「活動報名」channel，Full，端點 https://message-reader.pages.dev/，scope openid＋profile；shareTargetPicker 在 channel 層級已開）
 - 閱讀頁連結：`https://message-reader.pages.dev/?s=ID`；分享文字＝標題、空一行、連結
 - 測試：`cd worker && npm install && npm test`（不要提交 `package-lock.json`）；部署 Worker：在 `worker/` 跑 `npx wrangler deploy`（KV namespace `DOCS` 已建立，id 在 wrangler.toml）
 

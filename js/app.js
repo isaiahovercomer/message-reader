@@ -9,7 +9,8 @@ import { attachVerses } from './verses.js';
 import { openEditor as openRichEditor } from './editor.js';
 import { buildDocx, downloadOrShare } from './export.js';
 import { LIFF_ID, liffShareUrl, liffShareFlow } from './liff-share.js';
-import { shareLink, shareText, lineShareUrl, unpackDoc, fetchShared, publishDoc, docLink } from './share.js';
+import { shareLink, shareText, lineShareUrl, unpackDoc, fetchShared, publishDoc, docLink, api } from './share.js';
+import { currentUser, startLogin, completeLogin, logout, dropSession } from './auth.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main');
@@ -74,7 +75,7 @@ const isMobile = () => /android|iphone|ipad|ipod/i.test(navigator.userAgent) || 
 const isAppleMobile = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 /** 能不能編輯：只有原本上傳（匯入）的人；從分享連結打開的只能閱讀 */
 const isReceived = d => !!(d && (d.received || d.kind === '分享連結' || (d.share && !d.share.key)));
-const canEdit = d => !isReceived(d);
+const canEdit = d => !!(d && (d.owned || !isReceived(d)));   // 登入的上傳者本人（owned）在任何裝置都能編輯
 const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
 
 /* ---------- 路由：?doc=ID 讀書架上的一篇；?url=網址 直接讀網頁；其他＝首頁 ---------- */
@@ -129,6 +130,7 @@ function showHome() {
     <p class="hint" id="installhint" hidden></p>
   </section>`;
   paintShelf();
+  if (currentUser()) syncCloud().then(() => { if (document.body.classList.contains('home')) paintShelf(); });
   const fileIn = $('#file'), drop = $('#drop');
   fileIn.addEventListener('change', () => { if (fileIn.files.length) importFiles([...fileIn.files]); fileIn.value = ''; });
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
@@ -146,17 +148,21 @@ function showHome() {
 function paintShelf() {
   const el = $('#shelf'); if (!el) return;
   const list = library();
-  if (!list.length) { el.innerHTML = '<p class="hint">還沒有信息。整理好的信息會存在這台裝置上，下次可以直接打開。</p>'; return; }
+  if (!list.length) { el.innerHTML = `<p class="hint">還沒有信息。整理好的信息會存在這台裝置上，下次可以直接打開。${currentUser() ? '' : '用 LINE 登入，換手機或電腦也看得到、改得了自己的文件。'}</p>`; return; }
   el.innerHTML = list.map(d => `
     <div class="shelf-item">
       <a href="?doc=${encodeURIComponent(d.id)}"><b>${esc(showTitle(d.title))}</b>
-      <small class="hint">${esc(d.kind || '')}・${d.mode === 'outline' ? '綱目' : '信息'}・${fmtDate(d.updated || d.created)}</small></a>
+      <small class="hint">${esc(d.kind || '')}・${d.mode === 'outline' ? '綱目' : '信息'}・${fmtDate(d.updated || d.created)}${d.owned ? '・☁︎ 已存到我的 LINE 帳號' : ''}</small></a>
       ${canEdit(d) ? `<a class="xbtn" href="?doc=${encodeURIComponent(d.id)}&edit=1" aria-label="編輯「${esc(showTitle(d.title))}」">✎ 編輯</a>` : '<span class="ro hint">唯讀</span>'}
       <button class="xbtn" data-del="${esc(d.id)}" type="button" aria-label="從書架刪除">刪除</button>
     </div>`).join('');
   el.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
     const d = findDoc(b.dataset.del);
-    if (d && confirm(`從書架刪除「${d.title}」？`)) { saveLibrary(library().filter(x => x.id !== d.id)); paintShelf(); }
+    if (!d) return;
+    const online = d.share && d.share.id && (d.owned || d.share.key);
+    if (!confirm(online ? `從書架刪除「${d.title}」？\n分享出去的連結也會失效，其他裝置的書架也會拿掉。` : `從書架刪除「${d.title}」？`)) return;
+    saveLibrary(library().filter(x => x.id !== d.id)); paintShelf();
+    if (online) api('DELETE', '/api/docs/' + d.share.id, null, d.share.key).catch(e => { console.warn(e); toast('雲端刪除失敗，稍後再試'); });
   }));
 }
 
@@ -213,6 +219,87 @@ async function finishImport(r, { source = '', url = '', keepUrl = false } = {}) 
   putDoc(doc);
   progressDone();
   openDoc(doc.id, { push: !keepUrl, keepUrl });
+  if (currentUser()) uploadOwn(doc);
+}
+
+/* ================= LINE 登入與雲端書架 ================= */
+/** 登入後把自己的文件存到 LINE 帳號名下（第一次存＝產生分享連結） */
+async function uploadOwn(doc) {
+  try {
+    const sh = await publishDoc(doc);
+    const cur = findDoc(doc.id) || doc;
+    cur.share = sh; cur.owned = true; putDoc(cur);
+    if (!new URLSearchParams(location.search).get('s') && document.body.classList.contains('reader') && $('#article') && cur.id === currentDocId) history.replaceState(null, '', `?s=${sh.id}${location.hash}`);
+  } catch (e) { if (e.status === 401) dropSession(); console.warn('上傳到雲端失敗', e); }
+}
+/** 跟雲端對一次：認領登入前分享的、上傳還沒上雲的、把別的裝置上傳的放進書架 */
+let syncing = null;
+async function syncCloud() {
+  if (!currentUser()) return;
+  if (syncing) return syncing;
+  syncing = (async () => {
+    for (const d of library()) {
+      if (isReceived(d) && !d.owned) continue;
+      if (d.share && d.share.key && !d.owned) {
+        try { await api('POST', `/api/docs/${d.share.id}/claim`, null, d.share.key); d.owned = true; putDoc(d); }
+        catch (e) { if (e.status === 401) throw e; }
+      } else if (!d.share && !isReceived(d)) await uploadOwn(d);
+    }
+    const r = await api('GET', '/api/me');
+    for (const rd of r.docs) {
+      const local = library().find(x => x.share && x.share.id === rd.id);
+      if (local) {
+        const changed = rd.updated !== local.share.remote;
+        Object.assign(local, { owned: true, received: false, stale: changed && local.updated === local.share.ver });
+        if (local.kind === '分享連結') local.kind = '我的文件';
+        putDoc(local);
+      } else {
+        putDoc({ id: newId(), title: rd.title, mode: rd.mode, kind: '我的文件', source: 'LINE 帳號', url: '', text: '', stub: true, owned: true,
+          created: Date.parse(rd.created) || Date.now(), updated: Date.parse(rd.updated) || Date.now(), share: { id: rd.id, ver: null, remote: rd.updated } });
+      }
+    }
+  })().catch(e => { if (e.status === 401) { dropSession(); paintAcct(); toast('LINE 登入已過期，請重新登入'); } else console.warn('雲端同步失敗', e); })
+    .finally(() => { syncing = null; });
+  return syncing;
+}
+/** 雲端版本比較新（別的裝置改過）或只有標題的文件：打開前先抓內容 */
+async function refreshFromCloud(doc) {
+  const d = await fetchShared(doc.share.id);
+  Object.assign(doc, { title: d.title, mode: d.mode, text: d.text, stub: false, stale: false });
+  doc.updated = Date.now();
+  doc.share = { ...doc.share, ver: doc.updated, remote: d.updated };
+  if (d.mine) { doc.owned = true; doc.received = false; }
+  putDoc(doc);
+}
+
+function paintAcct() {
+  const el = $('#acct'); if (!el) return;
+  const u = currentUser();
+  el.innerHTML = u
+    ? `<button type="button" class="acct-btn" id="acctbtn" aria-haspopup="true">${u.picture ? `<img src="${esc(u.picture)}" alt="">` : ''}<span>${esc(u.name || '已登入')}</span></button>
+       <div class="acct-menu" id="acctmenu" hidden><p class="hint">已用 LINE 登入。你上傳的文件會存在這個帳號，換裝置登入也能編輯。</p><button type="button" class="btn" id="logout">登出</button></div>`
+    : `<button type="button" class="acct-btn login" id="login"><span class="line-ico" aria-hidden="true">LINE</span> 登入</button>`;
+  const lb = $('#login');
+  if (lb) lb.addEventListener('click', async () => {
+    try { const user = await startLogin(); if (user) await afterLogin(user); }
+    catch (e) { toast(e.message || 'LINE 登入失敗'); }
+  });
+  const ab = $('#acctbtn');
+  if (ab) ab.addEventListener('click', () => { const m = $('#acctmenu'); m.hidden = !m.hidden; });
+  const lo = $('#logout');
+  if (lo) lo.addEventListener('click', async () => {
+    await logout();
+    // 登出後，別的裝置上傳到帳號、這台還沒打開過的文件從書架拿掉
+    saveLibrary(library().filter(d => !d.stub).map(d => ({ ...d, owned: false })));
+    paintAcct(); toast('已登出'); location.reload();
+  });
+}
+async function afterLogin(user) {
+  paintAcct();
+  toast(`已登入：${user.name}`);
+  await syncCloud();
+  if (document.body.classList.contains('home')) paintShelf();
+  else if (currentDocId) openDoc(currentDocId, { keepUrl: true });
 }
 
 /* 別人分享的連結（?z=）：解開放進自己的書架再顯示；同一篇不重複存 */
@@ -235,13 +322,15 @@ async function openShared(z) {
 /* 後端短連結（?s=ID）：自己分享的就打開自己的；別人分享的放進書架（之後對方更新，再打開會跟着更新） */
 async function openSharedId(id) {
   const mine = library().find(d => d.share && d.share.id === id);
-  if (mine && mine.share.key) return openDoc(mine.id, { keepUrl: true });
+  // 自己的文件在這台裝置改過、還沒存上雲端：先打開自己這份
+  if (mine && (mine.share.key || mine.owned) && mine.updated !== mine.share.ver) return openDoc(mine.id, { keepUrl: true });
   main.innerHTML = '<div id="prog" class="prog"><i class="spin" aria-hidden="true"></i><span id="progtext">讀取分享的信息…</span><div class="bar"><i id="progbar" style="width:40%"></i></div></div>';
   try {
     const d = await fetchShared(id);
     const doc = mine || { id: newId(), received: true, kind: '分享連結', source: '別人分享的連結', url: '', created: Date.now() };
-    Object.assign(doc, { title: d.title, mode: d.mode, text: d.text, updated: Date.now(), share: { id, ver: null } });
-    doc.share.ver = doc.updated;
+    Object.assign(doc, { title: d.title, mode: d.mode, text: d.text, updated: Date.now(), stub: false, stale: false });
+    doc.share = { ...(doc.share || {}), id, ver: doc.updated, remote: d.updated };
+    if (d.mine) { doc.owned = true; doc.received = false; if (doc.kind === '分享連結') doc.kind = '我的文件'; }   // LINE 登入的上傳者本人
     putDoc(doc);
     openDoc(doc.id, { keepUrl: true });
   } catch (e) {
@@ -254,10 +343,17 @@ async function openSharedId(id) {
 
 /* ================= 閱讀頁 ================= */
 let cleanupNav = () => {};
+let currentDocId = null;
 async function openDoc(id, { push = false, keepUrl = false } = {}) {
   const wantEdit = new URLSearchParams(location.search).has('edit');
   const doc = findDoc(id);
   if (!doc) { history.replaceState(null, '', location.pathname); toast('書架上找不到這一篇'); return showHome(); }
+  currentDocId = id;
+  if ((doc.stub || doc.stale) && doc.share && doc.share.id) {
+    main.innerHTML = '<div class="prog"><i class="spin" aria-hidden="true"></i><span>從雲端讀取最新內容…</span></div>';
+    try { await refreshFromCloud(doc); }
+    catch (e) { if (doc.stub) { toast('雲端讀不到這一篇，請確認網路'); return showHome(); } }
+  }
   if (push) history.pushState(null, '', `?doc=${encodeURIComponent(id)}`);
   else if (!keepUrl && new URLSearchParams(location.search).get('doc') !== id) history.replaceState(null, '', `?doc=${encodeURIComponent(id)}`);
   if (doc.share && doc.share.id && doc.share.ver === doc.updated) history.replaceState(null, '', `?s=${doc.share.id}${location.hash}`);
@@ -425,7 +521,7 @@ function mountToolbar(doc) {
         const win = desktopLine ? window.open('', '_blank') : null;
         toast('正在產生這份文件的連結…');
         const r = await shareLink(doc);
-        if (r.share) { doc.share = r.share; putDoc(doc); history.replaceState(null, '', `?s=${r.share.id}${location.hash}`); }
+        if (r.share) { doc.share = r.share; if (r.share.mine) doc.owned = true; putDoc(doc); history.replaceState(null, '', `?s=${r.share.id}${location.hash}`); }
         // 分享到 LINE：有後端連結就走 LIFF 圖卡（選群組傳 Flex 圖卡），照網頁圖卡平台的做法
         if (a === 'line' && r.share && LIFF_ID) {
           const lu = liffShareUrl(r.share.id);
@@ -489,7 +585,7 @@ function mountToolbar(doc) {
 
 /** 已分享過的文件（自己的）改了以後，自動更新後端，連結打開就是最新內容 */
 async function syncShare(doc) {
-  if (!doc.share || !doc.share.key) return;
+  if (!doc.share || !(doc.share.key || doc.owned)) { if (currentUser() && canEdit(doc)) uploadOwn(doc); return; }
   try { doc.share = await publishDoc(doc); putDoc(doc); history.replaceState(null, '', `?s=${doc.share.id}${location.hash}`); }
   catch (e) { console.warn('更新分享內容失敗', e); }
 }
@@ -555,6 +651,10 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
   }
 }
+
+/* LINE 登入：畫出右上角帳號；從 LINE 登入頁回來時完成登入 */
+paintAcct();
+completeLogin().then(u => { if (u) afterLogin(u); }).catch(e => { console.warn(e); toast(e.message || 'LINE 登入失敗'); });
 
 /* 路由放在最後：上面的變數（busy、installEvt…）都宣告好了才執行 */
 const q = new URLSearchParams(location.search);

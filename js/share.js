@@ -30,9 +30,12 @@ const base = () => location.origin + location.pathname;
 const DEFAULT_API = 'https://message-reader-api.isaiah-overcomer.workers.dev';
 export const API = (() => { try { return localStorage.getItem('mr.api') || DEFAULT_API; } catch { return DEFAULT_API; } })();
 
-async function api(method, path, body, key) {
+/** LINE 登入後的通行證（js/auth.js 存的） */
+export function sessionToken() { try { const s = JSON.parse(localStorage.getItem('mr.session') || 'null'); return s && s.token; } catch { return null; } }
+export async function api(method, path, body, key) {
+  const tok = sessionToken();
   const r = await fetch(API + path, {
-    method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(key ? { 'X-Edit-Key': key } : {}) },
+    method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(key ? { 'X-Edit-Key': key } : {}), ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const d = await r.json().catch(() => ({}));
@@ -45,12 +48,12 @@ export async function publishDoc(doc) {
   const body = { title: doc.title, mode: doc.mode, text: doc.text, source: doc.url || doc.source || '' };
   const sh = doc.share;
   if (sh && sh.id && sh.ver === doc.updated) return sh;                  // 沒改過：用原來的連結
-  if (sh && sh.id && sh.key) {
-    try { await api('PUT', '/api/docs/' + sh.id, body, sh.key); return { ...sh, ver: doc.updated }; }
+  if (sh && sh.id && (sh.key || doc.owned)) {                           // 有鑰匙，或 LINE 登入的上傳者本人
+    try { const d = await api('PUT', '/api/docs/' + sh.id, body, sh.key); return { ...sh, ver: doc.updated, remote: d.updated }; }
     catch (e) { if (e.status !== 404 && e.status !== 403) throw e; }    // 後端找不到或鑰匙不對：另開新連結
   }
   const d = await api('POST', '/api/docs', body);
-  return { id: d.id, key: d.key, ver: doc.updated };
+  return { id: d.id, key: d.key, ver: doc.updated, remote: d.updated, mine: !!d.mine };
 }
 export const fetchShared = id => api('GET', '/api/docs/' + encodeURIComponent(id));
 export const docLink = id => base() + '?s=' + id;

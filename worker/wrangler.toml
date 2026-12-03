@@ -5,7 +5,8 @@ compatibility_date = "2026-11-01"
 workers_dev = true
 
 [vars]
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+LINE_CHANNEL_ID = "2012412693"
 ALLOWED_ORIGINS = "https://message-reader.pages.dev,https://isaiahovercomer.github.io"
 APP_URL = "https://message-reader.pages.dev/"
 

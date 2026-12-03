@@ -3,7 +3,7 @@ import { parseOutlineRows } from './outline-parse.js';
 import { refRuns } from './doc.js';
 import { settings } from './store.js';
 import { isVerseLine, splitVerseLines } from './verses.js';
-import { normalizeLine } from './clean.js';
+import { normalizeLine, isTermItem, isPoint } from './clean.js';
 
 const MSG_HEAD = /^(第[一二三四五六七八九十百]+[篇章講])[ 　:：、]*(.*)$/;
 const END_PUNCT = /[。！？；，、：」』）)…!?;,:]$/;
@@ -68,15 +68,19 @@ export function buildBlocks(lines, mode) {
     if (head === 'h2' && !titled) { src.push({ k: 'msgtitle', text: t }); titled = true; continue; }
     if (head) { src.push({ k: 'heading', text: t }); continue; }
     if (isVerseLine(t)) { src.push({ k: 'verseline', text: t }); continue; }
+    // 「保險：…」這種子項自成一段，不讓綱目解析把它接到上一點後面
+    if (isTermItem(t) && !isPoint(t) && !/^(讀經|總題|Scripture Reading)/.test(t)) { src.push({ k: 'term', text: t }); continue; }
     src.push({ k: 'raw', text: t });
   }
-  // 綱目解析（讀經、總題、點）
-  const rawText = src.map(r => (r.k === 'raw' ? r.text : '\u0000' + src.indexOf(r))).join('\n');
-  const rows = parseOutlineRows(rawText).map(r => {
-    const mm = r.k === 'text' && /^\u0000(\d+)$/.exec(r.text);
-    if (mm) return src[+mm[1]];
-    return r.text && r.text.includes('\u0000') ? { ...r, text: r.text.replace(/\u0000\d+/g, '') } : r;
-  });
+  // 綱目解析（讀經、總題、點）：只對一般行分段解析；經文行、子項、標題這些特殊行原樣插回，不會被接到上一點後面
+  const rows = [];
+  let run = [];
+  const flushRun = () => { if (run.length) rows.push(...parseOutlineRows(run.join('\n'))); run = []; };
+  for (const r of src) {
+    if (r.k === 'raw') run.push(r.text);
+    else { flushRun(); rows.push(r); }
+  }
+  flushRun();
   // 綱目的抬頭：篇序後面的短行＝篇題；總題、篇序之前的短行＝特會名稱
   const short = r => r && r.k === 'text' && [...r.text].length <= 40 && !/[。！？]$/.test(r.text);
   rows.forEach((r, i) => { if (r.k === 'msgno' && short(rows[i + 1]) && !rows.some(x => x.k === 'msgtitle')) rows[i + 1] = { k: 'msgtitle', text: rows[i + 1].text }; });
@@ -112,12 +116,14 @@ export function buildBlocks(lines, mode) {
       default: {
         const t = r.text;
         if (mode === 'message' && isHeadingText(t, next) && next && (next.k === 'text') && [...next.text].length > 26) blocks.push({ k: 'sec', level: 0, label: '', anchor: 'O' + (++sec), runs: refRuns(t) });
+        // 綱目裏、點後面沒有編號的段落（例如「保險：…」「直銷：…」子項）＝綱目內容：黑色，縮排在上一點底下
+        else if (mode === 'outline' && lastLevel > 0) blocks.push({ k: 'ptext', level: lastLevel, runs: refRuns(t) });
         else if (mode === 'outline' && [...t].length <= 60) blocks.push({ k: 'text', runs: refRuns(t) });
         else blocks.push({ k: 'p', runs: refRuns(t) });
       }
     }
   });
-  return blocks.map(b => (['p', 'text', 'point', 'sec'].includes(b.k) ? { ...b, runs: redQuotes(b.runs, verse) } : b));
+  return blocks.map(b => (['p', 'text', 'ptext', 'point', 'sec'].includes(b.k) ? { ...b, runs: redQuotes(b.runs, verse) } : b));
 }
 
 /** 『』是職事書報引用經文的引號：後面緊接經節出處、或夠長的『…』整段用經文的暗紅色；
@@ -159,7 +165,7 @@ function colorQuotes(runs, verse, starts) {
 
 /** blocks → 純文字（下載 TXT、複製全文用） */
 export function blocksToPlain(blocks) {
-  const tight = new Set(['point', 'verses', 'msgno', 'msgtitle', 'doctitle', 'subject', 'reading', 'text']);
+  const tight = new Set(['point', 'ptext', 'verses', 'msgno', 'msgtitle', 'doctitle', 'subject', 'reading', 'text']);
   let out = '', prev = null;
   for (const b of blocks) {
     const t = b.runs.map(r => r.t).join('');
@@ -167,6 +173,7 @@ export function blocksToPlain(blocks) {
     if (b.k === 'point') s = '　'.repeat(b.level - 1) + b.label + (/[A-Za-z.(]|^\d/.test(b.label) ? ' ' : '　') + t;
     else if (b.k === 'sec') s = (b.label ? b.label + '　' : '') + t;
     else if (b.k === 'p') s = '　　' + (b.label ? b.label + '　' : '') + t;
+    else if (b.k === 'ptext') s = '　'.repeat(b.level + 1) + t;
     else if (b.k === 'verses') s = t.replace(/\[([^\[\]\n]{1,40})\]/g, '$1').split('\n').map(x => '　'.repeat((b.level || 0) + 1) + x).join('\n');
     out += prev === null ? s : (tight.has(b.k) && tight.has(prev) ? '\n' : '\n\n') + s;
     prev = b.k;

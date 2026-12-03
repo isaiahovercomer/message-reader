@@ -32,6 +32,7 @@ export function renderBlocks(blocks, { conv = t => t, baseUrl = '' } = {}) {
         const lab = b.label ? `<span class="lab">${escapeHtml(conv(b.label))}${pointLabelGap(b.label)}</span>` : '';
         return `<h3 class="d-sec d-pt l${lv} s${b.level || 0}"${d}${anc(b)}>${lab}<span class="pt-body">${inner}${link(b)}</span></h3>`;
       }
+      case 'ptext': return `<p class="d-ptext l${b.level || 1}"${d}>${inner}</p>`;
       case 'verses': return `<div class="d-verses l${b.level || 0}"${d}>${inner}</div>`;
       case 'p': {
         const lab = b.label ? escapeHtml(conv(b.label)) + pointLabelGap(b.label) : '';

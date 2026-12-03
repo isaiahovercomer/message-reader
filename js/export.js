@@ -91,6 +91,11 @@ export async function buildDocx(blocks, { name = '' } = {}) {
           children: [...lab, ...runs(b, { font: FONT_TITLE, kind: 'kai', size: 26, bold: true })] }));
         break;
       }
+      case 'ptext': {
+        // 綱目點底下的子項（保險：…）：黑色，從上一點的文字起點開始
+        paras.push(new D.Paragraph({ alignment: D.AlignmentType.JUSTIFIED, spacing, indent: { left: Math.round((TEXT_START[lv] || 2.3) * CH) }, children: runs(b, { color: C.outline }) }));
+        break;
+      }
       case 'verses': {
         // 一行一節；縮排跟著上面那一點；補字（斜體）保留
         const ts = lv ? (TEXT_START[lv] || 2) : 2;

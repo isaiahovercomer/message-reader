@@ -49,8 +49,13 @@ export function startsBlock(s) {
     || /^(讀經|總題|Scripture Reading|GENERAL SUBJECT)[：:]/i.test(t)
     || /^第[一二三四五六七八九十百]+[篇章講週周]/.test(t)
     || /^#{1,3} /.test(t)
-    || isVerseLine(t);
+    || isVerseLine(t)
+    || isTermItem(t);
 }
+/** 「保險：…」「國內外基金投資：…」這種「名稱：說明」的子項 */
+export const isTermItem = t => /^[^，。；：:「『（(\s]{1,12}[：:](?!\d)/.test(String(t || '').trim());
+/** 這一行是引出下面條列的（以冒號結尾），下一行不要接上來 */
+const endsIntro = t => /[：:]$/.test(t);
 export const isPoint = s => { const t = String(s || '').trim(); return ZH_L1_RE.test(t) || L2.test(t) || L3.test(t) || L4.test(t) || EN.test(t); };
 
 const PAGE_NO = /^(?:[-–—~～\s]*\d{1,4}[-–—~～\s]*|第\s*\d+\s*頁(?:\s*[／/共]\s*\d+\s*頁?)?|\d+\s*\/\s*\d+|page\s*\d+(?:\s*of\s*\d+)?)$/i;
@@ -107,7 +112,7 @@ export function joinGeometricLines(pages) {
       const newBlock = !cur || !curFull || startsBlock(l.text) || (indent && !curPoint);
       if (newBlock) { flush(); cur = l.text; curPoint = isPoint(l.text); }
       else cur = joinText(cur, l.text);
-      curFull = l.x1 >= right - 1.3 * ch && l.text.length >= 6;
+      curFull = l.x1 >= right - 1.3 * ch && l.text.length >= 6 && !endsIntro(l.text);
     }
     // 換頁：上一頁最後一行若是滿行，留著讓下一頁第一行接上
   }
@@ -154,7 +159,7 @@ export function textToLines(text) {
     if (!t) { if (cur) out.push(cur); cur = null; curFull = false; continue; }
     if (cur && hard && curFull && !startsBlock(t)) cur = joinText(cur, t);
     else { if (cur) out.push(cur); cur = t; }
-    curFull = hard && [...t].length >= 0.9 * L && !/[。！？」』）]$/.test(t);
+    curFull = hard && [...t].length >= 0.9 * L && !/[。！？」』）：:]$/.test(t);
   }
   if (cur) out.push(cur);
   return out;

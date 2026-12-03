@@ -199,3 +199,6 @@ body.standalone { display: block; }
 .lbtn.primary { background: #2F3343; color: #fff; }
 .lbtn.second { background: #E4DCCC; color: #2F3343; }
 .lbtn.link { color: #67645F; font-weight: 400; }
+/* 綱目點底下沒有編號的子項（保險：…、直銷：…）：綱目內容，黑色，從上一點的文字起點開始（生成器 TEXT_START） */
+.d-ptext { color: var(--ink); text-align: justify; margin: .15em 0; text-justify: inter-character; }
+.d-ptext.l1 { padding-left: 2.3em; } .d-ptext.l2 { padding-left: 3em; } .d-ptext.l3 { padding-left: 4em; } .d-ptext.l4 { padding-left: 5em; } .d-ptext.l5 { padding-left: 6em; }

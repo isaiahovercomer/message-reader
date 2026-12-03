@@ -20,7 +20,10 @@ export function plainText(s) {
     .replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, '\n')
     .replace(CTRL_RE, c => (c === '\n' ? c : ''))
     .replace(SPACE_RE, c => (c === '\u3000' ? c : ' '))
-    .replace(/\u301C/g, '～');
+    .replace(/\u301C/g, '～')
+    // 中文句子裏的半形標點改成全形（數字之間的「9,11」不動）
+    .replace(/(?<=[\u3400-\u9fff」』）])\s*([,;:?!])\s*(?=[\u3400-\u9fff「『（]|$)/gu, (m, p) => ({ ',': '，', ';': '；', ':': '：', '?': '？', '!': '！' }[p]))
+    .replace(/(?<=[\u3400-\u9fff])\(([^()\n]{1,40})\)/g, '（$1）');
 }
 /** 一行文字的基本清理：先轉純文字，再去掉中文字之間多餘的空白、連續空白 */
 export function normalizeLine(s) {

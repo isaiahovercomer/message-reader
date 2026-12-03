@@ -31,3 +31,12 @@ pdf.js（Apache-2.0）、opencc-js（MIT）。
 
 ## 版本
 版本號在 `js/version.js`、`version.json`、`sw.js`（`VER`）與 `index.html` 頁尾，每次改版一起更新。
+
+## 分享後端（worker/）
+`message-reader-api`：Cloudflare Worker＋KV（binding `DOCS`），網址 https://message-reader-api.isaiah-overcomer.workers.dev
+- `POST /api/docs`：新增文件，回傳 `{ id, key }`（只允許 isaiahovercomer.github.io 送出；每個 IP 每小時 60 份）
+- `GET /api/docs/:id`：讀取（公開）
+- `PUT /api/docs/:id`（標頭 `X-Edit-Key`）：分享者校對後更新同一個連結
+- `GET /s/:id`：帶 og:title 的預覽頁，轉到閱讀頁
+- 閱讀頁連結：`https://isaiahovercomer.github.io/message-reader/?s=ID`；分享文字＝標題、空一行、連結
+- 測試：`cd worker && npm test`；部署：`npx wrangler deploy`（第一次要先建 KV：`npx wrangler kv namespace create DOCS`，把 id 填進 wrangler.toml）

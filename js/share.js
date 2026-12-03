@@ -26,8 +26,39 @@ export async function unpackDoc(z) {
 
 const base = () => location.origin + location.pathname;
 
-/** 回傳 { url } 或 { tooLong: true } */
+/* ---------- 後端：message-reader-api（Cloudflare Worker＋KV），每份文件一個短連結 ?s=ID ---------- */
+const DEFAULT_API = 'https://message-reader-api.isaiah-overcomer.workers.dev';
+export const API = (() => { try { return localStorage.getItem('mr.api') || DEFAULT_API; } catch { return DEFAULT_API; } })();
+
+async function api(method, path, body, key) {
+  const r = await fetch(API + path, {
+    method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(key ? { 'X-Edit-Key': key } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+  return d;
+}
+
+/** 把文件存到後端（第一次新增；之後有修改鑰匙就更新同一個連結）。回傳 doc.share＝{ id, key?, ver } */
+export async function publishDoc(doc) {
+  const body = { title: doc.title, mode: doc.mode, text: doc.text, source: doc.url || doc.source || '' };
+  const sh = doc.share;
+  if (sh && sh.id && sh.ver === doc.updated) return sh;                  // 沒改過：用原來的連結
+  if (sh && sh.id && sh.key) {
+    try { await api('PUT', '/api/docs/' + sh.id, body, sh.key); return { ...sh, ver: doc.updated }; }
+    catch (e) { if (e.status !== 404 && e.status !== 403) throw e; }    // 後端找不到或鑰匙不對：另開新連結
+  }
+  const d = await api('POST', '/api/docs', body);
+  return { id: d.id, key: d.key, ver: doc.updated };
+}
+export const fetchShared = id => api('GET', '/api/docs/' + encodeURIComponent(id));
+export const docLink = id => base() + '?s=' + id;
+
+/** 回傳 { url, share? } 或 { tooLong: true }。先用後端短連結；後端連不上才退回 ?url= 或 ?z= */
 export async function shareLink(doc) {
+  try { const share = await publishDoc(doc); return { url: docLink(share.id), share }; }
+  catch (e) { console.warn('後端分享失敗，改用備用連結', e); }
   if (doc.url) return { url: base() + '?url=' + encodeURIComponent(doc.url) };
   if (typeof CompressionStream === 'undefined') return { unsupported: true };
   const url = base() + '?z=' + await packDoc(doc);

@@ -7,7 +7,7 @@ import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
 import { mountOutlineNav } from './outline-nav.js';
 import { attachVerses } from './verses.js';
 import { buildDocx, downloadOrShare } from './export.js';
-import { shareLink, shareText, lineShareUrl, unpackDoc } from './share.js';
+import { shareLink, shareText, lineShareUrl, unpackDoc, fetchShared, publishDoc, docLink } from './share.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main');
@@ -24,8 +24,7 @@ const saveLibrary = list => LS.set(LIB, list);
 const findDoc = id => library().find(d => d.id === id);
 function putDoc(doc) {
   const list = library().filter(d => d.id !== doc.id);
-  const { _link, ...clean } = doc;
-  list.unshift(clean);
+  list.unshift(doc);
   if (!saveLibrary(list.slice(0, 200))) {
     // 空間滿了：拿掉最舊的再試
     let l = list; while (l.length > 1 && !saveLibrary(l)) l = l.slice(0, -1);
@@ -69,6 +68,7 @@ function download(name, text, type = 'text/plain;charset=utf-8') {
 const safeName = s => String(s || '信息').replace(/[\\/:*?"<>|#&'%]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || '信息';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const showTitle = t => (prefs.wording ? ministryWording(String(t || '')).text : String(t || ''));
+const isMobile = () => /android|iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isAppleMobile = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
 
@@ -226,6 +226,26 @@ async function openShared(z) {
   }
 }
 
+/* 後端短連結（?s=ID）：自己分享的就打開自己的；別人分享的放進書架（之後對方更新，再打開會跟着更新） */
+async function openSharedId(id) {
+  const mine = library().find(d => d.share && d.share.id === id);
+  if (mine && mine.share.key) return openDoc(mine.id, { keepUrl: true });
+  main.innerHTML = '<div id="prog" class="prog"><i class="spin" aria-hidden="true"></i><span id="progtext">讀取分享的信息…</span><div class="bar"><i id="progbar" style="width:40%"></i></div></div>';
+  try {
+    const d = await fetchShared(id);
+    const doc = mine || { id: newId(), kind: '分享連結', source: '別人分享的連結', url: '', created: Date.now() };
+    Object.assign(doc, { title: d.title, mode: d.mode, text: d.text, updated: Date.now(), share: { id, ver: null } });
+    doc.share.ver = doc.updated;
+    putDoc(doc);
+    openDoc(doc.id, { keepUrl: true });
+  } catch (e) {
+    console.error(e);
+    if (mine) return openDoc(mine.id, { keepUrl: true });
+    history.replaceState(null, '', location.pathname); showHome();
+    alert(e.status === 404 ? '找不到這份分享的信息（可能已被刪除）。' : '分享的信息暫時讀不到，請確認網路後重新打開連結。');
+  }
+}
+
 /* ================= 閱讀頁 ================= */
 let cleanupNav = () => {};
 async function openDoc(id, { push = false, keepUrl = false } = {}) {
@@ -233,6 +253,7 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
   if (!doc) { history.replaceState(null, '', location.pathname); toast('書架上找不到這一篇'); return showHome(); }
   if (push) history.pushState(null, '', `?doc=${encodeURIComponent(id)}`);
   else if (!keepUrl && new URLSearchParams(location.search).get('doc') !== id) history.replaceState(null, '', `?doc=${encodeURIComponent(id)}`);
+  if (doc.share && doc.share.id && doc.share.ver === doc.updated) history.replaceState(null, '', `?s=${doc.share.id}${location.hash}`);
   await loadOpenCC();
   document.body.className = 'reader';
   document.title = showTitle(doc.title) + '｜主恢復信息文字閱讀';
@@ -255,7 +276,6 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
     <p class="src hint">${doc.url ? `來源：<a href="${esc(doc.url)}" target="_blank" rel="noopener">${esc(doc.url)}</a>` : `來源：${esc(doc.source || doc.kind || '')}`}</p>`;
   paintArticle(doc);
   mountToolbar(doc);
-  doc._link = shareLink(doc).catch(() => ({}));  // 先算好，按分享時不會被瀏覽器擋掉彈出視窗
   if (location.hash) setTimeout(() => { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }, 60);
 }
 
@@ -388,17 +408,27 @@ function mountToolbar(doc) {
       case 'share': case 'copylink': case 'line': {
         openSheet(false);
         const title = showTitle(doc.title);
-        const r = await (doc._link || (doc._link = shareLink(doc)));
+        // 電腦版先開好空白分頁，等存好連結再導過去，才不會被瀏覽器當成彈出視窗擋掉
+        const desktopLine = a === 'line' && !isMobile();
+        const win = desktopLine ? window.open('', '_blank') : null;
+        toast('正在產生這份文件的連結…');
+        const r = await shareLink(doc);
+        if (r.share) { doc.share = r.share; putDoc(doc); history.replaceState(null, '', `?s=${r.share.id}${location.hash}`); }
         if (!r.url) {
+          if (win) win.close();
           alert(r.tooLong
-            ? '這一篇內容太長，放不進一個連結（LINE 一則訊息最多 5000 字）。請改用「存 Word」或「存 PDF」，把檔案傳給對方。'
-            : '這個瀏覽器不能產生分享連結，請改用「存 Word」或「存 PDF」。');
+            ? '分享主機暫時連不上，而這一篇又太長放不進連結。請稍後再試，或改用「存 Word」「存 PDF」把檔案傳給對方。'
+            : '分享主機暫時連不上，請稍後再試，或改用「存 Word」「存 PDF」。');
           break;
         }
         const text = shareText(title, r.url);
-        if (a === 'line') { window.open(lineShareUrl(text, r.url), '_blank', 'noopener'); break; }
+        if (a === 'line') {
+          const lu = lineShareUrl(text, r.url);
+          if (win) win.location.href = lu; else location.href = lu;   // 手機：直接開 LINE App 選聊天室
+          break;
+        }
         if (a === 'share') { try { await navigator.share({ text }); } catch {} break; }
-        toast((await copyText(text)) ? '已複製：標題＋網址' : '複製失敗');
+        toast((await copyText(text)) ? '已複製：標題、空一行、網址' : '複製失敗');
         break;
       }
       case 'docx': {
@@ -431,12 +461,19 @@ function mountToolbar(doc) {
     if (e.target === sheet) return openSheet(false);
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.a) return act(b.dataset.a);
-    if (b.dataset.mode) { doc.mode = b.dataset.mode; doc.updated = Date.now(); doc._link = null; putDoc(doc); paintArticle(doc); $('.reader-head .chip').textContent = doc.mode === 'outline' ? '綱目' : '信息'; }
+    if (b.dataset.mode) { doc.mode = b.dataset.mode; doc.updated = Date.now(); putDoc(doc); syncShare(doc); paintArticle(doc); $('.reader-head .chip').textContent = doc.mode === 'outline' ? '綱目' : '信息'; }
     if (b.dataset.lh) { prefs.lh = +b.dataset.lh; savePrefs(); applyPrefs(); }
     if (b.dataset.wording) { prefs.wording = b.dataset.wording === '1'; savePrefs(); paintArticle(doc); }
     if (b.dataset.verses) { prefs.verses = b.dataset.verses === '1'; savePrefs(); paintArticle(doc); }
     syncSeg();
   });
+}
+
+/** 已分享過的文件（自己的）改了以後，自動更新後端，連結打開就是最新內容 */
+async function syncShare(doc) {
+  if (!doc.share || !doc.share.key) return;
+  try { doc.share = await publishDoc(doc); putDoc(doc); history.replaceState(null, '', `?s=${doc.share.id}${location.hash}`); }
+  catch (e) { console.warn('更新分享內容失敗', e); }
 }
 
 async function currentBlocks(doc) {
@@ -464,7 +501,7 @@ function openEditor(doc) {
     if (x === 'save') {
       doc.text = ta.value.split('\n').map(s => s.replace(/\s+$/, '')).filter(Boolean).join('\n');
       doc.title = guessTitle(doc.text.split('\n'), doc.title);
-      doc.updated = Date.now(); doc._link = null; putDoc(doc); box.remove(); paintArticle(doc); toast('已儲存');
+      doc.updated = Date.now(); putDoc(doc); box.remove(); paintArticle(doc); toast('已儲存'); syncShare(doc);
     }
   });
 }
@@ -515,6 +552,7 @@ if ('serviceWorker' in navigator) {
 const q = new URLSearchParams(location.search);
 if (q.get('doc')) openDoc(q.get('doc'));
 else if (q.get('z')) openShared(q.get('z'));
+else if (q.get('s')) openSharedId(q.get('s'));
 else if (q.get('url')) importUrl(q.get('url'), { replace: true });
 else showHome();
 

@@ -404,7 +404,14 @@ function setupInstall() {
   });
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
+  // 新版接手時自動重新整理一次，使用者不會卡在舊版
+  if (navigator.serviceWorker.controller) {
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
+  }
+}
 
 /* 路由放在最後：上面的變數（busy、installEvt…）都宣告好了才執行 */
 const q = new URLSearchParams(location.search);

@@ -96,7 +96,10 @@ export function joinGeometricLines(pages) {
 
 /** OCR 常把綱目編號和後面的字連在一起（「壹保羅…」）：大寫國字一律補空白；一、1、a 要看下一行是否懸掛縮排 */
 function fixLabelGap(l, next, ch, left) {
-  const t = l.text.replace(/^—(?=[㐀-鿿])/, '一');
+  let t = l.text.replace(/^—(?=[\u3400-\u9fff])/, '一');
+  // 全形空白偶爾被認成一個英文字母或豎線（「一b藉着」）：夾在中文編號和中文之間時當成空白
+  t = t.replace(/^(拾?[壹貳參叁肆伍陸柒捌玖拾]|[一二三四五六七八九十]{1,3})[A-Za-z|](?=[\u3400-\u9fff])/, '$1　');
+  if (/^\S{1,3}　/.test(t) && t !== l.text.replace(/^—/, '一')) return t;
   if (/^拾?[壹貳參叁肆伍陸柒捌玖拾](?=[㐀-鿿「『])/.test(t)) return t.replace(/^(拾?[壹貳參叁肆伍陸柒捌玖拾])/, '$1　');
   const m = t.match(/^([一二三四五六七八九十]{1,3}|\d{1,2}|[a-z])(?=[㐀-鿿「『])(?![節章篇首～~上下])/);
   if (!m) return t;

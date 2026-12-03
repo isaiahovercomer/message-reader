@@ -1,5 +1,5 @@
 // 離線快取：網頁本體每次改版換新；OCR 模型、執行檔、字型第一次用到時存起來，之後不再下載
-const VER = '0.1.0';
+const VER = '0.1.1';
 const SHELL = 'mr-shell-' + VER;
 const BIG = 'mr-big-v1';
 const SHELL_FILES = [

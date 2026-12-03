@@ -68,12 +68,6 @@ const showTitle = t => (prefs.wording ? ministryWording(String(t || '')).text : 
 const fmtDate = t => { const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
 
 /* ---------- 路由：?doc=ID 讀書架上的一篇；?url=網址 直接讀網頁；其他＝首頁 ---------- */
-const q = new URLSearchParams(location.search);
-if (q.get('doc')) openDoc(q.get('doc'));
-else if (q.get('url')) importUrl(q.get('url'), { replace: true });
-else showHome();
-
-window.addEventListener('popstate', () => location.reload());
 
 /* ================= 首頁 ================= */
 function showHome() {
@@ -411,3 +405,11 @@ function setupInstall() {
 }
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* 路由放在最後：上面的變數（busy、installEvt…）都宣告好了才執行 */
+const q = new URLSearchParams(location.search);
+if (q.get('doc')) openDoc(q.get('doc'));
+else if (q.get('url')) importUrl(q.get('url'), { replace: true });
+else showHome();
+
+window.addEventListener('popstate', () => location.reload());

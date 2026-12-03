@@ -7,6 +7,7 @@ import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
 import { mountOutlineNav } from './outline-nav.js';
 import { attachVerses } from './verses.js';
 import { buildDocx, downloadOrShare } from './export.js';
+import { LIFF_ID, liffShareUrl, liffShareFlow } from './liff-share.js';
 import { shareLink, shareText, lineShareUrl, unpackDoc, fetchShared, publishDoc, docLink } from './share.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -414,6 +415,12 @@ function mountToolbar(doc) {
         toast('正在產生這份文件的連結…');
         const r = await shareLink(doc);
         if (r.share) { doc.share = r.share; putDoc(doc); history.replaceState(null, '', `?s=${r.share.id}${location.hash}`); }
+        // 分享到 LINE：有後端連結就走 LIFF 圖卡（選群組傳 Flex 圖卡），照網頁圖卡平台的做法
+        if (a === 'line' && r.share && LIFF_ID) {
+          const lu = liffShareUrl(r.share.id);
+          if (win) win.location.href = lu; else location.href = lu;
+          break;
+        }
         if (!r.url) {
           if (win) win.close();
           alert(r.tooLong
@@ -550,10 +557,14 @@ if ('serviceWorker' in navigator) {
 
 /* 路由放在最後：上面的變數（busy、installEvt…）都宣告好了才執行 */
 const q = new URLSearchParams(location.search);
-if (q.get('doc')) openDoc(q.get('doc'));
+if (q.get('share') || q.has('liff.state')) {
+  document.body.className = 'reader';
+  liffShareFlow(main, { toast }).catch(e => { console.error(e); main.innerHTML = `<section class="card"><h2 class="sec">無法開啟 LINE 分享</h2><p>${esc(e.message || e)}</p><p class="hint">請關閉後從 LINE 重新開啟一次。</p></section>`; });
+}
+else if (q.get('doc')) openDoc(q.get('doc'));
 else if (q.get('z')) openShared(q.get('z'));
 else if (q.get('s')) openSharedId(q.get('s'));
 else if (q.get('url')) importUrl(q.get('url'), { replace: true });
-else showHome();
+else { showHome(); if (q.has('install')) setTimeout(() => { const b = $('#install'); if (b) { b.scrollIntoView({ block: 'center' }); b.click(); } }, 300); }
 
 window.addEventListener('popstate', () => location.reload());

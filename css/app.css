@@ -184,3 +184,18 @@ body.standalone { display: block; }
 @media (min-width: 720px) { .actions button { flex: 1 1 0; } }
 @page { size: A4; margin: 20mm 27mm; }
 @media print { .actions, .versenote { display: none !important; } }
+/* LINE 圖卡預覽（跟網頁圖卡平台同一個樣子） */
+.share-page { max-width: 420px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.share-page .btn { text-align: center; text-decoration: none; }
+.btn.big { min-height: 52px; font-size: 17px; }
+.lcard { background: #FFFDF8; border: 1px solid #E4DCCC; border-radius: 14px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.08); color: #2F3343; }
+.lcard-hero { display: block; width: 100%; aspect-ratio: 1.91 / 1; object-fit: cover; }
+.lcard-main { padding: 18px 20px 8px; }
+.lcard-site { margin: 0; font-size: 12px; color: #67645F; }
+.lcard h2 { margin: 4px 0 8px; font: 700 21px/1.4 var(--ui); }
+.lcard-desc { margin: 0; font-size: 14px; color: #67645F; }
+.lcard-stub { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 14px; }
+.lbtn { display: block; text-align: center; border-radius: 8px; padding: 8px; font-weight: 600; font-size: 15px; }
+.lbtn.primary { background: #2F3343; color: #fff; }
+.lbtn.second { background: #E4DCCC; color: #2F3343; }
+.lbtn.link { color: #67645F; font-weight: 400; }

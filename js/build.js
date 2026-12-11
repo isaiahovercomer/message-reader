@@ -4,6 +4,7 @@ import { refRuns } from './doc.js';
 import { settings } from './store.js';
 import { isVerseLine, splitVerseLines } from './verses.js';
 import { normalizeLine, isTermItem, isPoint } from './clean.js';
+import { normalizeOutlineLines } from './outline-auto.js';
 
 const MSG_HEAD = /^(第[一二三四五六七八九十百]+[篇章講])[ 　:：、]*(.*)$/;
 const END_PUNCT = /[。！？；，、：」』）)…!?;,:]$/;
@@ -25,7 +26,7 @@ const stripMarks = t => String(t).replace(/\*\*([^*\n]+?)\*\*|==([^=\n]+?)==/g, 
 
 /** 自動判斷：綱目（outline）或信息文字（message） */
 export function detectMode(lines) {
-  const rows = parseOutlineRows(lines.map(plain).join('\n'));
+  const rows = parseOutlineRows(normalizeOutlineLines(lines.map(plain)).join('\n'));
   const points = rows.filter(r => r.k === 'point').length;
   const longText = rows.filter(r => r.k === 'text' && [...r.text].length > 60).length;
   return points >= 3 && points >= longText ? 'outline' : 'message';
@@ -61,6 +62,7 @@ const isHeadingText = (t, next) => {
 
 /** lines → blocks。mode: 'outline' | 'message' */
 export function buildBlocks(lines, mode) {
+  if (mode === 'outline') lines = normalizeOutlineLines(lines);   // 編號寫法統一（全形ａ、a這、a .、ii在…）
   const verse = settings.get().colors.verse;
   const blocks = [];
   const src = [];

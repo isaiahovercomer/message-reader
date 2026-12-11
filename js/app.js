@@ -6,6 +6,7 @@ import { renderBlocks } from './render.js';
 import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
 import { mountOutlineNav } from './outline-nav.js';
 import { attachVerses } from './verses.js';
+import { autoOutline } from './outline-auto.js';
 import { openEditor as openRichEditor } from './editor.js';
 import { buildDocx, downloadOrShare } from './export.js';
 import { LIFF_ID, liffShareUrl, liffShareFlow } from './liff-share.js';
@@ -207,9 +208,13 @@ async function importUrl(url, { replace = false } = {}) {
 async function finishImport(r, { source = '', url = '', keepUrl = false } = {}) {
   progress(0.95, '整理排版…');
   await loadOpenCC();
-  const lines = r.lines.map(l => s2t(l)).filter(l => l.trim());
+  const entries = r.lines.map((l, i) => ({ text: s2t(l), indent: r.indents ? r.indents[i] : null })).filter(e => e.text.trim());
+  let lines = entries.map(e => e.text);
   if (!lines.length) throw new Error('沒有讀到文字。若是掃描檔或照片，請確認字清楚。');
-  const mode = detectMode(lines);
+  // 綱目：統一編號寫法，依原檔縮排替沒編號的行補上下一階層的編號
+  const auto = autoOutline(entries);
+  const mode = detectMode(auto);
+  if (mode === 'outline') lines = auto;
   const doc = {
     id: newId(), title: guessTitle(lines, r.title), kind: r.kind, source, url, mode,
     text: lines.join('\n'), created: Date.now(), updated: Date.now(),

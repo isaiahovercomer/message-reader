@@ -39,9 +39,22 @@ export async function docxText(file) {
   if (!xml) throw new Error('讀不到 Word 檔的內容');
   const doc = new DOMParser().parseFromString(new TextDecoder().decode(xml), 'application/xml');
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const lines = []; let numbered = 0;
+  const lines = [], indents = []; let numbered = 0;
+  const num = (el, name) => { if (!el) return null; const v = el.getAttributeNS(W, name) ?? el.getAttribute('w:' + name); return v == null || v === '' ? null : +v; };
   for (const para of doc.getElementsByTagNameNS(W, 'p')) {
-    if (para.getElementsByTagNameNS(W, 'numPr').length) numbered++;
+    const numPr = para.getElementsByTagNameNS(W, 'numPr')[0];
+    if (numPr) numbered++;
+    // 段落縮排（字數）：leftChars／hangingChars 是百分之一字；left／hanging 是 twips（約 210 twips 一個字）
+    const pPr = para.getElementsByTagNameNS(W, 'pPr')[0];
+    const ind = pPr && pPr.getElementsByTagNameNS(W, 'ind')[0];
+    let indent = null;
+    if (ind) {
+      const chars = (a, b) => { const c = num(ind, a); if (c != null) return c / 100; const t = num(ind, b); return t != null ? t / 210 : 0; };
+      indent = chars('leftChars', 'left') || chars('startChars', 'start');
+      indent += chars('firstLineChars', 'firstLine') - chars('hangingChars', 'hanging');
+      indent = Math.max(0, Math.round(indent * 2) / 2);
+    }
+    if (numPr && indent == null) { const lv = num(numPr.getElementsByTagNameNS(W, 'ilvl')[0], 'val'); indent = (lv || 0) * 2; }
     let t = '';
     const walk = node => {
       for (const c of node.childNodes) {
@@ -53,7 +66,10 @@ export async function docxText(file) {
       }
     };
     walk(para);
+    const lead = (t.match(/^[ \t　]*/)[0] || '');
+    let extra = 0; for (const c of lead) extra += c === '　' ? 1 : 0.5;
     lines.push(t.replace(/[ \t]+$/, ''));
+    indents.push(indent == null && !extra ? null : (indent || 0) + extra);
   }
-  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), numbered };
+  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), numbered, lines, indents };
 }

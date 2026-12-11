@@ -13,6 +13,7 @@ export function labelFor(level, n) {
   if (level === 1) return zhNum(n, L1);
   if (level === 2) return zhNum(n, L2);
   if (level === 3) return String(n);
+  if (level === 5) return ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii'][n - 1] || `(${n})`;
   return String.fromCharCode(96 + ((n - 1) % 26) + 1);
 }
 const RE = {
@@ -20,10 +21,14 @@ const RE = {
   2: /^[一二三四五六七八九十]{1,3}(?:[、,，]|[ 　])/,
   3: /^\d{1,2}(?:[、，.．]|[ 　])(?!\d)/,
   4: /^[a-zａ-ｚ](?:[、，.．]|[ 　])/,
+  5: /^(?:iii|ii|iv|vi{0,3}|ix|x|i|\(\d{1,2}\))[ 　]/,
 };
 export function levelOf(line) {
   const t = String(line || '').trim();
-  for (const lv of [1, 2, 3, 4]) if (RE[lv].test(t)) return lv;
+  for (const lv of [1, 2, 3]) if (RE[lv].test(t)) return lv;
+  // i／v／x 可能是字母也可能是羅馬數字：多個字母（ii、iii）或 (1) 一定是第五層；單一個 i 留給呼叫的人看上下文
+  if (/^(?:iii|ii|iv|vi{1,3}|ix|\(\d{1,2}\))[ 　]/.test(t)) return 5;
+  if (RE[4].test(t)) return 4;
   return 0;
 }
 /** 去掉行首的綱目編號 */
@@ -31,18 +36,21 @@ export function stripLabel(line) {
   const t = String(line || '').trim();
   const lv = levelOf(t);
   if (!lv) return t;
-  const m = t.match(lv === 1 ? /^拾?[壹貳參叁肆伍陸柒捌玖拾]+[、,，]?[ 　]*/ : RE[lv]);
+  const m = t.match(lv === 1 ? /^拾?[壹貳參叁肆伍陸柒捌玖拾]+[、,，]?[ 　]*/ : lv === 5 ? /^(?:iii|ii|iv|vi{0,3}|ix|x|i|\(\d{1,2}\))[ 　]+/ : RE[lv]);
   return t.slice(m ? m[0].length : 0).replace(/^[ 　]+/, '');
 }
 const withLabel = (level, n, text) => labelFor(level, n) + (level >= 3 ? ' ' : '　') + text;
 
 /** 全文重新編號：每一層依序 壹貳參／一二三／1 2 3／a b c，上一層換了就從頭數 */
 export function renumber(lines) {
-  const count = [0, 0, 0, 0, 0];
+  const count = [0, 0, 0, 0, 0, 0];
+  let last = 0;
   return lines.map(l => {
-    const lv = levelOf(l);
+    let lv = levelOf(l);
+    if (lv === 4 && /^[ivx][ 　]/.test(l.trim()) && last >= 4 && count[4] && String.fromCharCode(96 + count[4] + 1) !== l.trim()[0]) lv = 5;  // a、b 底下的 i 是羅馬數字
+    if (lv) last = lv;
     if (!lv) return l;
-    count[lv]++; for (let k = lv + 1; k <= 4; k++) count[k] = 0;
+    count[lv]++; for (let k = lv + 1; k <= 5; k++) count[k] = 0;
     return withLabel(lv, count[lv], stripLabel(l));
   });
 }
@@ -134,7 +142,7 @@ export function openEditor(doc, { onSave, toast = () => {} }) {
         <select data-x="type" aria-label="段落類型">
           <option value="">（選擇）</option>
           <option value="1">大點　壹</option><option value="2">中點　一</option>
-          <option value="3">小點　1</option><option value="4">細點　a</option>
+          <option value="3">小點　1</option><option value="4">細點　a</option><option value="5">第五層　i</option>
           <option value="0">一般文字</option><option value="h">小標題</option>
         </select></label>
       <button type="button" data-x="renumber" title="全文重新編號">重新編號</button>

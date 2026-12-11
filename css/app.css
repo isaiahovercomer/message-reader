@@ -248,3 +248,10 @@ html.editing-open, html.editing-open body { overflow: hidden; }
 .brand-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 380px) { .brand-text { font-size: 14px; } }
 @media print { .acct { display: none !important; } }
+/* 同一階層的編號佔一樣寬，後面的文字上下對齊（a、b、c；1、2、10；i、ii、iii） */
+.d-pt .lab { display: inline-block; text-align: left; }
+.d-pt.l1 .lab, .d-pt.l2 .lab { min-width: 2em; }
+.d-pt.l3 .lab, .d-pt.l4 .lab { min-width: 1.35em; }
+.d-pt.l5 .lab, .d-pt.l6 .lab { min-width: 2.1em; font-family: "Times New Roman", serif; }
+.d-pt.l6 { padding-left: 5em; }
+.d-ptext.l6, .d-verses.l6 { padding-left: 7em; }

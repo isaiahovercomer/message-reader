@@ -1,6 +1,7 @@
 // 去掉格式：把 PDF／OCR 的「一行一行」或 TXT／Word／網頁的段落，整理成「一個段落（或一個綱目點）一行」的邏輯行。
 import { ZH_L1_RE } from './zh-cap-num.js';
 import { isVerseLine } from './verses.js';
+import { detectLabel } from './outline-auto.js';
 
 const CJK = '\\u3400-\\u9fff\\uf900-\\ufaff\\u3000-\\u303f\\uff00-\\uffef';
 const CJK_GAP_RE = new RegExp(`([${CJK}])[ \\t]+(?=[${CJK}])`, 'g');
@@ -50,7 +51,8 @@ export function startsBlock(s) {
     || /^第[一二三四五六七八九十百]+[篇章講週周]/.test(t)
     || /^#{1,3} /.test(t)
     || isVerseLine(t)
-    || isTermItem(t);
+    || isTermItem(t)
+    || !!detectLabel(t, { letter: 'z', roman: 'i' });
 }
 /** 「保險：…」「國內外基金投資：…」這種「名稱：說明」的子項 */
 export const isTermItem = t => /^[^，。；：:「『（(\s]{1,12}[：:](?!\d)/.test(String(t || '').trim());
@@ -96,9 +98,9 @@ const joinText = (a, b) => (/[A-Za-z0-9,.;:]$/.test(a) && /^[A-Za-z0-9(]/.test(b
  * pages: [{ lines: [{ text, x0, x1, h }] }]
  */
 export function joinGeometricLines(pages) {
-  const out = [];
-  let cur = null, curFull = false, curPoint = false;
-  const flush = () => { if (cur) out.push(cur); cur = null; };
+  const out = [], ind = [];
+  let cur = null, curFull = false, curPoint = false, curInd = null;
+  const flush = () => { if (cur) { out.push(cur); ind.push(curInd); } cur = null; };
   for (const page of stripPageFurniture(pages)) {
     const ls = page.lines.map(l => ({ ...l, text: normalizeLine(l.text) })).filter(l => l.text);
     if (!ls.length) continue;
@@ -110,14 +112,16 @@ export function joinGeometricLines(pages) {
     for (const l of ls) {
       const indent = l.x0 - left >= 1.5 * ch;
       const newBlock = !cur || !curFull || startsBlock(l.text) || (indent && !curPoint);
-      if (newBlock) { flush(); cur = l.text; curPoint = isPoint(l.text); }
+      if (newBlock) { flush(); cur = l.text; curPoint = isPoint(l.text) || !!detectLabel(l.text, { letter: 'z', roman: 'i' }); curInd = Math.round(((l.x0 - left) / ch) * 2) / 2; }
       else cur = joinText(cur, l.text);
       curFull = l.x1 >= right - 1.3 * ch && l.text.length >= 6 && !endsIntro(l.text);
     }
     // 換頁：上一頁最後一行若是滿行，留著讓下一頁第一行接上
   }
   flush();
-  return out.map(fixDashes);
+  const res = out.map(fixDashes);
+  res.indents = ind;                   // 每一段開頭的縮排（字數），給綱目自動編號用
+  return res;
 }
 
 /** OCR 常把綱目編號和後面的字連在一起（「壹保羅…」）：大寫國字一律補空白；一、1、a 要看下一行是否懸掛縮排 */
@@ -148,20 +152,25 @@ function fixDashes(s) {
 }
 
 /** 純文字（TXT、貼上的文字）→ 邏輯行。空行分段；偵測到「每行固定字數」的硬換行就接回去。 */
+/** 行首空白換算成字數：全形空白＝1、Tab＝2、半形空白＝0.5 */
+export const leadIndent = s => { const m = String(s || '').match(/^[ \t\u3000\u00A0]*/)[0]; let n = 0; for (const c of m) n += c === '\u3000' ? 1 : c === '\t' ? 2 : 0.5; return n; };
 export function textToLines(text) {
-  const raw = String(text || '').replace(/\r\n?/g, '\n').replace(/\f/g, '\n\n').split('\n').map(normalizeLine);
+  const src = String(text || '').replace(/\r\n?/g, '\n').replace(/\f/g, '\n\n').split('\n');
+  const lead = src.map(leadIndent);
+  const raw = src.map(normalizeLine);
   const lens = raw.filter(Boolean).map(s => [...s].length);
   const L = pct(lens, 0.8);
   const hard = L >= 15 && lens.filter(n => n >= 0.9 * L).length >= lens.length * 0.4 && lens.length >= 6;
-  const out = [];
-  let cur = null, curFull = false;
-  for (const t of raw) {
-    if (!t) { if (cur) out.push(cur); cur = null; curFull = false; continue; }
+  const out = [], ind = [];
+  let cur = null, curFull = false, curInd = null;
+  raw.forEach((t, i) => {
+    if (!t) { if (cur) { out.push(cur); ind.push(curInd); } cur = null; curFull = false; return; }
     if (cur && hard && curFull && !startsBlock(t)) cur = joinText(cur, t);
-    else { if (cur) out.push(cur); cur = t; }
+    else { if (cur) { out.push(cur); ind.push(curInd); } cur = t; curInd = lead[i]; }
     curFull = hard && [...t].length >= 0.9 * L && !/[。！？」』）：:]$/.test(t);
-  }
-  if (cur) out.push(cur);
+  });
+  if (cur) { out.push(cur); ind.push(curInd); }
+  out.indents = ind;
   return out;
 }
 

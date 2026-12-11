@@ -62,7 +62,7 @@ export function parseOutlineRows(src, { join = true } = {}) {
     else if (tryRe(EN_L2, 2)) { lastL2en = label; label += '.'; }
     else if (tryRe(EN_L3, 3)) label += '.';
     else if (tryRe(EN_L4, 4)) label += '.';
-    else if (tryRe(EN_L5, 5)) label = `(${label})`;
+    else if (tryRe(EN_L5, 5)) { if (/^[a-z]$/.test(label)) level = 6; label = `(${label})`; }
     if (level) {
       depth = level; if (level < 4) lastL4 = null;
       rows.push({ k: 'point', level, label, text });

@@ -79,7 +79,8 @@ async function readPdf(file, progress) {
     canvas.width = canvas.height = 0;
   }
   try { pdf.destroy(); } catch {}
-  return { lines: joinGeometricLines(pages), ocrPages, pageCount: pdf.numPages };
+  const lines = joinGeometricLines(pages);
+  return { lines, indents: lines.indents, ocrPages, pageCount: pdf.numPages };
 }
 
 /** 文字檔：先試 UTF-8，不是就當 Big5（台灣常見的舊 TXT） */
@@ -97,18 +98,20 @@ export async function readFile(file, progress = () => {}) {
   const type = file.type || '';
   if (ext === 'pdf' || type === 'application/pdf') {
     const r = await readPdf(file, progress);
-    return { lines: r.lines, title: baseName(name), kind: r.ocrPages ? `PDF（${r.ocrPages} 頁 OCR）` : 'PDF' };
+    return { lines: r.lines, indents: r.indents, title: baseName(name), kind: r.ocrPages ? `PDF（${r.ocrPages} 頁 OCR）` : 'PDF' };
   }
   if (ext === 'docx') {
     progress(0.3, '讀取 Word 檔');
-    const { text } = await docxText(file);
-    return { lines: text.split('\n').map(normalizeLine).filter(Boolean), title: baseName(name), kind: 'Word' };
+    const { lines: paras, indents: pin } = await docxText(file);
+    const lines = [], indents = [];
+    paras.forEach((p, i) => p.split('\n').forEach((part, j) => { const t = normalizeLine(part); if (t) { lines.push(t); indents.push(j ? null : pin[i]); } }));
+    return { lines, indents, title: baseName(name), kind: 'Word' };
   }
   if (ext === 'doc') throw new Error('舊版 Word（.doc）讀不到，請在 Word 另存成 .docx 或 PDF 再選一次。');
   if (/^image\//.test(type) || /^(png|jpe?g|webp|bmp|gif|heic)$/.test(ext)) {
     progress(0.2, `用 OCR 辨識圖片文字…${ocrLoaded() ? '' : OCR_NOTE}`);
-    const lines = await ocrImage(file);
-    return { lines: joinGeometricLines([{ lines }]), title: baseName(name), kind: '圖片（OCR）' };
+    const lines = joinGeometricLines([{ lines: await ocrImage(file) }]);
+    return { lines, indents: lines.indents, title: baseName(name), kind: '圖片（OCR）' };
   }
   if (ext === 'html' || ext === 'htm' || type === 'text/html') {
     const r = htmlToLines(await readTextFile(file));
@@ -119,7 +122,8 @@ export async function readFile(file, progress = () => {}) {
     return { lines: r.lines, title: baseName(name), kind: 'Markdown' };
   }
   if (ext === 'txt' || /^text\//.test(type) || !ext) {
-    return { lines: textToLines(await readTextFile(file)), title: baseName(name), kind: 'TXT' };
+    const lines = textToLines(await readTextFile(file));
+    return { lines, indents: lines.indents, title: baseName(name), kind: 'TXT' };
   }
   throw new Error(`不支援「.${ext}」檔。可以用 PDF、Word（.docx）、TXT、圖片或網頁檔。`);
 }
@@ -131,7 +135,8 @@ export async function readImages(files, progress = () => {}) {
     progress(i / files.length, `辨識第 ${i + 1}／${files.length} 張圖片…${ocrLoaded() ? '' : OCR_NOTE}`);
     pages.push({ lines: await ocrImage(files[i]) });
   }
-  return { lines: joinGeometricLines(pages), title: baseName(files[0]?.name), kind: `圖片 ${files.length} 張（OCR）` };
+  const lines = joinGeometricLines(pages);
+  return { lines, indents: lines.indents, title: baseName(files[0]?.name), kind: `圖片 ${files.length} 張（OCR）` };
 }
 
 /** 網址：透過 r.jina.ai 讀取網頁正文（它允許跨網域讀取）；PDF 網址也可以 */
@@ -149,5 +154,6 @@ export async function readUrl(url, progress = () => {}) {
 }
 
 export function readPasted(text) {
-  return { lines: textToLines(text), title: '', kind: '貼上的文字' };
+  const lines = textToLines(text);
+  return { lines, indents: lines.indents, title: '', kind: '貼上的文字' };
 }

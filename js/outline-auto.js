@@ -80,8 +80,23 @@ export function autoOutline(entries) {
       else if (d.level === 5) prev.roman = d.label;
       else if (d.level < 4) { prev.letter = null; prev.roman = null; }
       while (stack.length && stack[stack.length - 1].level >= d.level) stack.pop();
-      stack.push({ level: d.level, indent, type: d.type, parentIndent: stack.length ? stack[stack.length - 1].indent : null });
-      out.push(d.label + gapFor(d.label) + addRefDash(d.rest.trim())); lv.push(d.level);
+      const ch = ctxChapter(stack);
+      const body = addRefDash(d.rest.trim(), { ch });
+      stack.push({ level: d.level, indent, type: d.type, parentIndent: stack.length ? stack[stack.length - 1].indent : null, ch: refChapter(body) || ch });
+      out.push(d.label + gapFor(d.label) + body); lv.push(d.level);
+      continue;
+    }
+    // 沒有編號、接在一個還沒說完的長句後面（上一行結尾不是句號、冒號、出處，又差不多排滿一行）：
+    // 是原檔硬換行斷開的同一句，接回去，不當成下一層的點
+    const prevOut = out[out.length - 1];
+    // 只在匯入原檔時（知道縮排）做；書架上、編輯器裏的文件，換行是使用者自己斷的，不動
+    if (indent != null && prevOut != null && lv[lv.length - 1] && [...prevOut].length >= 22 && !/[。．.：:；;！!？?」』）)\d上下節]$/.test(prevOut)
+        && !SPECIAL.test(text) && !VERSE.test(text)) {
+      const k = out.length - 1;
+      const joined = prevOut + text.replace(/^[ 　]+/, '');
+      const m = joined.match(/^(\S+?)([ 　])([\s\S]*)$/);
+      out[k] = m ? m[1] + m[2] + addRefDash(m[3], { ch: ctxChapter(stack.slice(0, -1)) }) : joined;
+      if (stack.length && !stack[stack.length - 1].ch) stack[stack.length - 1].ch = refChapter(out[k]);
       continue;
     }
     // 沒有編號：只有知道縮排、而且縮排得比某一點的文字還深，才自動補編號
@@ -103,8 +118,10 @@ export function autoOutline(entries) {
     const label = labelText(level, n, style);
     if (level === 4) { prev.letter = label; prev.roman = null; }
     if (level === 5) prev.roman = label;
-    stack.push({ level, indent, type: 'auto', parentIndent: stack.length ? stack[stack.length - 1].indent : null });
-    out.push(label + gapFor(label) + addRefDash(text)); lv.push(level);
+    const ch = ctxChapter(stack);
+    const body = addRefDash(text, { ch });
+    stack.push({ level, indent, type: 'auto', parentIndent: stack.length ? stack[stack.length - 1].indent : null, ch: refChapter(body) || ch });
+    out.push(label + gapFor(label) + body); lv.push(level);
   }
   // 句尾標點：底下還有下一層的點 → 「：」；沒有 → 「。」（照 LSM 綱目格式，標點放在出處後面）
   for (let i = 0; i < out.length; i++) {
@@ -125,6 +142,14 @@ export function endPunct(line, p) {
   const core = t.replace(/[。．.；;：:，,、]+$/, '');
   if (!core || /^\S+$/.test(core) && core.length <= 4) return t;   // 只有編號，不加
   return core + p;
+}
+
+/* ---------- 上一層出處的章（給只寫節數的出處用） ---------- */
+const ctxChapter = stack => { for (let k = stack.length - 1; k >= 0; k--) if (stack[k].ch) return stack[k].ch; return null; };
+/** 點的文字結尾出處裏的章：「…─四10～20：」→ 4；只有節數或沒有出處 → null */
+export function refChapter(text) {
+  const m = String(text || '').match(/[─—](?:參)?[\u3400-\u9fff]{0,2}?([一二三四五六七八九十百]+)\d[^─—]*$/);
+  return m ? ZH_NUM(m[1]) : null;
 }
 
 /* ---------- 經節出處前的破折號 ---------- */
@@ -166,8 +191,31 @@ const isTextWord = (before, ab, strict) => ab.length === 1 && (NAME_END_RE.test(
 const bookOf = chunk => { const m = chunk.match(new RegExp(`^(?:參)?(${ABBR})`)); return m ? m[1] : ''; };
 
 /** 綱目點的文字：結尾若是經節出處，前面放「─」 */
-export function addRefDash(text) {
-  let t = String(text || '');
+// 這些詞以「一」結尾（是一、合一、唯一…）：後面接節數時，「一」是文字，不是打錯的破折號
+const ONE_WORD = /(?:是|為|爲|合|成|歸|唯|惟|統|同|專|單|獨|劃|第|萬|一|聯為|調為|聯結為)一$/;
+// 中文數字章數（一～百五十）
+const ZH_NUM = s => { const d = '一二三四五六七八九'; let n = 0, cur = 0; for (const c of s) { if (c === '十') { n += (cur || 1) * 10; cur = 0; } else if (c === '百') { n += (cur || 1) * 100; cur = 0; } else cur = d.indexOf(c) + 1; } return n + cur; };
+export const zhChapter = ZH_NUM;
+
+/**
+ * 打錯成「一」的破折號：「出於生命一 10」「生命一—10節」→「出於生命—10」。
+ * 「一」和數字之間有空白或破折號，就一定不是章數（真的章數「一10」不會隔開）；
+ * 緊貼的「一10」只有在上一層出處的章不是第一章時，才當成打錯的破折號（第一章時兩種讀法同一節）。
+ */
+function fixOneDash(t, ch) {
+  const m = t.match(/^([\s\S]*?[\u3400-\u9fff」』）)])一([ 　]*(?:[─—－–-][ 　]*)?|)(\d{1,3}(?:[上下]|節)*(?:[～~-]\d{1,3}(?:[上下]|節)*)?(?:[、，,][ 　]*\d{1,3}(?:[上下]|節)*(?:[～~-]\d{1,3}(?:[上下]|節)*)?)*)([。．.；;：:，,]*)$/);
+  if (!m) return t;
+  const [, before, gap, verses, punct] = m;
+  if (ONE_WORD.test(before + '一')) return t;                 // 「與祂是一 5」：一是文字
+  // 前面是書卷簡稱（腓一20、弗三16 的「腓」）：那是真的出處，除非簡稱跟前面組成詞（聖徒一20 的「徒」）
+  const bm = before.match(new RegExp(`(?:${ABBR})$`));
+  if (bm && !isTextWord(before.slice(0, -bm[0].length), bm[0], false)) return t;
+  if (!gap && !(ch && ch !== 1)) return t;                    // 緊貼又沒有別章的上下文：可能真的是第一章
+  return before + '─' + verses + punct;
+}
+
+export function addRefDash(text, { ch = null } = {}) {
+  let t = fixOneDash(String(text || '').replace(/\\([~～*_\-.])/g, '$1'), ch);   // Markdown 的跳脫「\~」先拿掉
   // 節的範圍統一用「～」：5-6、6~7、3－4 → 5～6
   t = t.replace(/(\d)[ 　]*[-–－~][ 　]*(?=\d)/g, '$1～');
   const m = t.match(/^([\s\S]*?)([。．.；;：:，,]*)$/);

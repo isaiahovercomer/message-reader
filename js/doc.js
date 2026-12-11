@@ -16,6 +16,9 @@ export const HL = {
   exh:  { name: '勸勉與呼召',           css: 'rgba(190, 120, 255, .24)', docx: 'EBDDFF' },
 };
 
+// 破折號後只寫節數的出處（「─10節」「─15節上、17節」）也上色
+const VO = '\\d{1,3}[上下]?(?:[～~]\\d{1,3}[上下]?)?節[上下]?';
+const VERSE_ONLY_RE = new RegExp(`(?<=[─—])${VO}(?:[、，,]${VO})*`, 'g');
 /** 把一段文字切成 runs，經節出處上暗紅色 */
 function collectRefSpans(text) {
   const hits = [];
@@ -28,6 +31,7 @@ function collectRefSpans(text) {
   };
   add(ZH_FULL_REF_RE);
   add(SHORT_REF_RE);
+  add(VERSE_ONLY_RE);
   add(NOTE_REF_RE);
   hits.sort((a, b) => a.start - b.start);
   return hits;

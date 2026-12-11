@@ -1,6 +1,8 @@
 // 綱目自動整理：把各種寫法的編號統一（全形ａ→a、有點沒點、a這／a .／b. 都認得、i ii iii 羅馬數字），
 // 再依原檔的縮排，替沒有編號、但縮排比上一點深的行自動補上下一階層的編號；同一階層照順序接下去。
 // 階層：壹(1) → 一(2) → 1(3) → a(4) → i／(1)(5) → (a)(6)
+// 另外：綱目點結尾的經節出處前面一律用「─」（照 LSM 綱目格式，例如「…得救─腓一19。」）；原檔沒有就補上，—、－、- 統一成 ─。
+import { allAbbrs } from './books.js';
 const CAP = '壹貳參叁肆伍陸柒捌玖拾';
 const ZHN = '一二三四五六七八九十';
 const CJK_NEXT = '(?=[\\u3400-\\u9fff「『（(〈《“])';
@@ -78,7 +80,7 @@ export function autoOutline(entries) {
       else if (d.level < 4) { prev.letter = null; prev.roman = null; }
       while (stack.length && stack[stack.length - 1].level >= d.level) stack.pop();
       stack.push({ level: d.level, indent, type: d.type, parentIndent: stack.length ? stack[stack.length - 1].indent : null });
-      out.push(d.label + gapFor(d.label) + d.rest.trim());
+      out.push(d.label + gapFor(d.label) + addRefDash(d.rest.trim()));
       continue;
     }
     // 沒有編號：只有知道縮排、而且縮排得比某一點的文字還深，才自動補編號
@@ -101,9 +103,37 @@ export function autoOutline(entries) {
     if (level === 4) { prev.letter = label; prev.roman = null; }
     if (level === 5) prev.roman = label;
     stack.push({ level, indent, type: 'auto', parentIndent: stack.length ? stack[stack.length - 1].indent : null });
-    out.push(label + gapFor(label) + text);
+    out.push(label + gapFor(label) + addRefDash(text));
   }
   return out;
+}
+
+/* ---------- 經節出處前的破折號 ---------- */
+const ABBR = allAbbrs().map(a => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length).join('|');
+const CHN = '[一二三四五六七八九十○〇]+';
+const VS = '\\d{1,3}[上下]?(?:～\\d{1,3}[上下]?)?節?';
+const CROSS = `(?:～${CHN}\\d{1,3}[上下]?)?`;
+const BOOK_ONE = `(?:參)?(?:${ABBR})${CHN}${VS}${CROSS}`;
+const MORE = `(?:[，,、](?:(?:參)?(?:${ABBR}))?(?:${CHN})?${VS}${CROSS})*`;
+const CHUNK_BOOK = `${BOOK_ONE}${MORE}`;
+const CHUNK_BARE = `(?:${CHN})?${VS}${CROSS}(?:[，,](?:${CHN})?${VS}${CROSS})*`;
+const DASHED = new RegExp(`[ 　]*(?:—|－|─|–|―|-{1,2})[ 　]*(${CHUNK_BOOK}|${CHUNK_BARE})$`);
+const BOOK_END = new RegExp(`(?<=[\\u3400-\\u9fff」』）)A-Za-z0-9])[ 　]*(${CHUNK_BOOK})$`);
+const BARE_END = new RegExp(`[ 　]+(${CHUNK_BARE})$`);
+
+/** 綱目點的文字：結尾若是經節出處，前面放「─」 */
+export function addRefDash(text) {
+  let t = String(text || '');
+  // 節的範圍統一用「～」：5-6、6~7、3－4 → 5～6
+  t = t.replace(/(\d)[ 　]*[-–－~][ 　]*(?=\d)/g, '$1～');
+  const m = t.match(/^([\s\S]*?)([。．.；;：:，,]*)$/);
+  let core = m[1].replace(/[ 　]+$/, ''), punct = m[2];
+  let r;
+  const full = c => c.replace(/[ 　]*,[ 　]*/g, '，');          // 出處裏的逗號用全形
+  if ((r = core.match(DASHED))) core = core.slice(0, r.index) + '─' + full(r[1]);
+  else if ((r = core.match(BOOK_END))) core = core.slice(0, r.index).replace(/[ 　]+$/, '') + '─' + full(r[1]);
+  else if ((r = core.match(BARE_END)) && /\d/.test(r[1]) && r.index > 0) core = core.slice(0, r.index) + '─' + full(r[1]);
+  return core + punct;
 }
 
 /** 書架上已經存的文件（不知道縮排）：只把編號寫法統一 */

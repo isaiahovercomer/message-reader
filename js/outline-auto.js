@@ -63,6 +63,7 @@ const VERSE = /^(?:參)?[㐀-鿿]{1,2}\d{1,3}[:：]\d/;
  */
 export function autoOutline(entries) {
   const out = [];
+  const lv = [];                    // out 每一行的階層（不是綱目點就是 0）
   const stack = [];                 // 目前所在的點：[{ level, indent, type }]
   const count = {};                 // 每一階層目前數到幾（上一層換了就重來）
   const prev = { letter: null, roman: null };
@@ -80,19 +81,19 @@ export function autoOutline(entries) {
       else if (d.level < 4) { prev.letter = null; prev.roman = null; }
       while (stack.length && stack[stack.length - 1].level >= d.level) stack.pop();
       stack.push({ level: d.level, indent, type: d.type, parentIndent: stack.length ? stack[stack.length - 1].indent : null });
-      out.push(d.label + gapFor(d.label) + addRefDash(d.rest.trim()));
+      out.push(d.label + gapFor(d.label) + addRefDash(d.rest.trim())); lv.push(d.level);
       continue;
     }
     // 沒有編號：只有知道縮排、而且縮排得比某一點的文字還深，才自動補編號
     const top = stack[stack.length - 1];
-    if (indent == null || !top || top.indent == null || SPECIAL.test(text) || VERSE.test(text) || /^[，。；：、）」』]/.test(text)) { out.push(text); continue; }
+    if (indent == null || !top || top.indent == null || SPECIAL.test(text) || VERSE.test(text) || /^[，。；：、）」』]/.test(text)) { out.push(text); lv.push(0); continue; }
     let level;
     if (indent >= top.indent + 1) level = Math.min(top.level + 1, 6);           // 比上一點深：下一階層
     else {
       // 跟某一層的點對齊、而且那一層本來就比上一層縮排（原檔真的用縮排分層）：當那一層的下一點
       let best = null;
       for (const s of stack) if (s.indent != null && Math.abs(s.indent - indent) < 1 && s.parentIndent != null && s.indent >= s.parentIndent + 1) best = s;
-      if (!best) { out.push(text); continue; }
+      if (!best) { out.push(text); lv.push(0); continue; }
       level = best.level;
     }
     while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
@@ -103,9 +104,27 @@ export function autoOutline(entries) {
     if (level === 4) { prev.letter = label; prev.roman = null; }
     if (level === 5) prev.roman = label;
     stack.push({ level, indent, type: 'auto', parentIndent: stack.length ? stack[stack.length - 1].indent : null });
-    out.push(label + gapFor(label) + addRefDash(text));
+    out.push(label + gapFor(label) + addRefDash(text)); lv.push(level);
+  }
+  // 句尾標點：底下還有下一層的點 → 「：」；沒有 → 「。」（照 LSM 綱目格式，標點放在出處後面）
+  for (let i = 0; i < out.length; i++) {
+    if (!lv[i]) continue;
+    let j = i + 1;
+    while (j < out.length && !lv[j] && (VERSE.test(out[j]) || SPECIAL_SKIP.test(out[j]))) j++;   // 跳過附上的經文
+    if (j < out.length && !lv[j]) continue;          // 後面接的是沒有編號的文字（可能是句子接續或說明），不動
+    out[i] = endPunct(out[i], j < out.length && lv[j] > lv[i] ? '：' : '。');
   }
   return out;
+}
+const SPECIAL_SKIP = /^(?:參)?[㐀-鿿]{1,2}[一二三四五六七八九十○〇]+\d/;   // 「腓一1　…」這種經文行
+
+/** 把句尾標點換成 p；問號、驚嘆號保留 */
+export function endPunct(line, p) {
+  const t = String(line).replace(/[ 　]+$/, '');
+  if (/[？！?!]$/.test(t)) return t;
+  const core = t.replace(/[。．.；;：:，,、]+$/, '');
+  if (!core || /^\S+$/.test(core) && core.length <= 4) return t;   // 只有編號，不加
+  return core + p;
 }
 
 /* ---------- 經節出處前的破折號 ---------- */
@@ -119,6 +138,7 @@ const CHUNK_BOOK = `${BOOK_ONE}${MORE}`;
 const CHUNK_BARE = `(?:${CHN})?${VS}${CROSS}(?:[，,](?:${CHN})?${VS}${CROSS})*`;
 const DASHED = new RegExp(`[ 　]*(?:—|－|─|–|―|-{1,2})[ 　]*(${CHUNK_BOOK}|${CHUNK_BARE})$`);
 const BOOK_END = new RegExp(`(?<=[\\u3400-\\u9fff」』）)A-Za-z0-9])[ 　]*(${CHUNK_BOOK})$`);
+const GLUED_CH = new RegExp(`(?<=[\\u3400-\\u9fff」』）])(${CHN}${VS}${CROSS}(?:[，,](?:${CHN})?${VS}${CROSS})*)$`);
 const BARE_END = new RegExp(`[ 　]+(${CHUNK_BARE})$`);
 
 // 聖經人名、地名、書名的最後一個字剛好是書卷簡稱（提摩太的「太」＝馬太福音、摩西的「西」＝歌羅西書…）：
@@ -148,6 +168,10 @@ export function addRefDash(text) {
     } else core = before + '─' + full(r[1]);
   }
   else if ((r = core.match(BARE_END)) && /\d/.test(r[1]) && r.index > 0) core = core.slice(0, r.index) + '─' + full(r[1]);
+  // 中文章數緊接著阿拉伯數字（「問安一2」「喜樂四4～7」）：一定是章節，前面補「─」（「第一2」除外）
+  else if ((r = core.match(GLUED_CH)) && !/[第每]$/.test(core.slice(0, r.index))) core = core.slice(0, r.index) + '─' + full(r[1]);
+  // 出處只有節數（沒有書卷、沒有章）：數字後面加「節」，例如「─16」→「─16節」、「─6～8」→「─6～8節」
+  core = core.replace(/─([\d～上下，、]+)$/, (all, v) => (/\d/.test(v) && /[\d上下]$/.test(v) ? '─' + v + '節' : all));
   return core + punct;
 }
 

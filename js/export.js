@@ -122,3 +122,78 @@ export async function buildDocx(blocks, { name = '' } = {}) {
   });
   return D.Packer.toBlob(doc);
 }
+
+/* ---------- Word：「信息綱目格式書寫範例」格式 ----------
+ * 用使用者給的範例檔（templates/lsm-outline.docx）當底稿：段落樣式、字型、縮排、頁面都照範例，
+ * 只把內容換掉。樣式：01 聚會名稱／主題、02 主題／篇題、04 讀經範圍、05 經文內容、06 大點、07 中點、08 小點、
+ * 09 a小點、10 (一)小點、11 (1)小點、12 (a)小點、13 參考書報。
+ * 編號：壹 → 一 → 1 → a → (一) → (1) → (a)，編號後面空一個全形空白；出處前用「—」。 */
+const LSM_STYLE = { 1: '06', 2: '07', 3: '08', 4: '09a', 5: '100', 6: '111', 7: '12a' };
+const LSM_TEXT_START = { 1: 574, 2: 720, 3: 957, 4: 1204, 5: 1440, 6: 1675, 7: 1985 };
+const CAP_N = ['壹', '貳', '參', '肆', '伍', '陸', '柒', '捌', '玖', '拾'];
+const ZH_N = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+const zhNum = (n, d) => (n <= 10 ? d[n - 1] : n < 20 ? d[9] + d[n - 11] : d[Math.floor(n / 10) - 1] + d[9] + (n % 10 ? d[n % 10 - 1] : ''));
+function lsmLabel(level, n) {
+  if (level === 1) return zhNum(n, CAP_N);
+  if (level === 2) return zhNum(n, ZH_N);
+  if (level === 3) return String(n);
+  if (level === 4) return String.fromCharCode(96 + ((n - 1) % 26) + 1);
+  if (level === 5) return `(${zhNum(n, ZH_N)})`;
+  if (level === 6) return `(${n})`;
+  return `(${String.fromCharCode(96 + ((n - 1) % 26) + 1)})`;
+}
+const REF_DASH = /[─－]/g;   // 這個網站用「─」，範例用「—」
+
+export async function buildDocxLsm(blocks, { name = '' } = {}) {
+  if (!window.docx) await loadScript(new URL('../vendor/docx.iife.js', import.meta.url).href);
+  const D = window.docx;
+  if (!D) throw new Error('Word 匯出元件沒有載好，請重新整理頁面後再試');
+  const res = await fetch(new URL('../templates/lsm-outline.docx', import.meta.url));
+  if (!res.ok) throw new Error('範例格式檔載入失敗，請確認網路後再按一次');
+  const data = await res.arrayBuffer();
+  const tr = (r, extra = {}) => new D.TextRun({ text: String(r.t).replace(REF_DASH, '—'), bold: !!r.bold, italics: !!r.italic, highlight: r.mark ? 'yellow' : undefined, ...extra });
+  const runs = (b, extra) => b.runs.map(r => tr(r, extra));
+  const plainOf = b => b.runs.map(r => r.t).join('');
+  const count = {};
+  const paras = [];
+  for (const b of suppliedBlocks(blocks)) {
+    const lv = Math.min(b.level || 0, 7);
+    if (b.k !== 'verses' && /^(參考書目|參考書報|參讀|Reference)/.test(plainOf(b))) { paras.push(new D.Paragraph({ style: '13', children: runs(b) })); continue; }
+    switch (b.k) {
+      case 'doctitle': case 'subject': paras.push(new D.Paragraph({ style: '01', children: runs(b) })); break;
+      case 'msgno': case 'msgtitle': case 'sec': paras.push(new D.Paragraph({ style: '02', children: runs(b) })); break;
+      case 'reading': paras.push(new D.Paragraph({ style: '04', children: runs(b) })); break;
+      case 'point': {
+        count[lv] = (count[lv] || 0) + 1;
+        for (let k = lv + 1; k <= 7; k++) count[k] = 0;
+        // (一)小點：編號維持樣式的字級，空白和內容改成 12 號字（範例檔的說明）
+        const big = lv === 5 ? { size: 24 } : {};
+        paras.push(new D.Paragraph({ style: LSM_STYLE[lv] || '111', children: [new D.TextRun({ text: lsmLabel(lv, count[lv]) }), new D.TextRun({ text: '　', ...big }), ...runs(b, big)] }));
+        break;
+      }
+      case 'ptext':
+        paras.push(new D.Paragraph({ indent: { left: LSM_TEXT_START[lv] || 574 }, alignment: D.AlignmentType.JUSTIFIED,
+          children: runs(b, { font: { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: '新細明體', cs: 'Times New Roman' } }) }));
+        break;
+      case 'verses': {
+        // 一節一行：「太1:14」→ Tab → 經文（照範例的 05 經文內容）
+        const lines = [[]];
+        for (const r of b.runs) r.t.split('\n').forEach((part, k) => { if (k) lines.push([]); if (part) lines[lines.length - 1].push({ ...r, t: part }); });
+        for (const line of lines) {
+          if (!line.length) continue;
+          const first = line[0];
+          const m = first.t.match(/^(\S+?)[ \t　]+([\s\S]*)$/);
+          const kids = m ? [new D.TextRun({ text: m[1] }), new D.TextRun({ children: [new D.Tab()] }), tr({ ...first, t: m[2] }), ...line.slice(1).map(r => tr(r))] : line.map(r => tr(r));
+          paras.push(new D.Paragraph({ style: '05', tabStops: [{ type: D.TabStopType.LEFT, position: 1701 }], indent: { left: 1700, hanging: 1134 }, children: kids }));
+        }
+        break;
+      }
+      default: {
+        paras.push(new D.Paragraph({ alignment: D.AlignmentType.JUSTIFIED, indent: { firstLine: b.k === 'p' ? 480 : 0 },
+          children: [...(b.label ? [new D.TextRun({ text: b.label + '　' })] : []), ...runs(b)] }));
+      }
+    }
+  }
+  if (!paras.length) paras.push(new D.Paragraph({ text: name || '' }));
+  return D.patchDocument({ outputType: 'blob', data, patches: { body: { type: D.PatchType.DOCUMENT, children: paras } }, keepOriginalStyles: false });
+}

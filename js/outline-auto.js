@@ -111,7 +111,7 @@ export function autoOutline(entries) {
     if (!lv[i]) continue;
     let j = i + 1;
     while (j < out.length && !lv[j] && (VERSE.test(out[j]) || SPECIAL_SKIP.test(out[j]))) j++;   // 跳過附上的經文
-    if (j < out.length && !lv[j]) continue;          // 後面接的是沒有編號的文字（可能是句子接續或說明），不動
+    if (j < out.length && !lv[j] && !SPECIAL.test(out[j])) continue;   // 「參考書目」這類不算接續          // 後面接的是沒有編號的文字（可能是句子接續或說明），不動
     out[i] = endPunct(out[i], j < out.length && lv[j] > lv[i] ? '：' : '。');
   }
   return out;

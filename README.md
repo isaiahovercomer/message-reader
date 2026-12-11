@@ -51,3 +51,8 @@ pdf.js（Apache-2.0）、opencc-js（MIT）。
 前台是靜態檔，沒有建置步驟。把網站根目錄（排除 `worker/`、`.git`、`node_modules`、`package-lock.json`）上傳到 Cloudflare Pages 專案 `message-reader`，正式網址是 https://message-reader.pages.dev/ 。
 
 GitHub Pages 用獨立的 `redirect` 分支（不要把轉址頁提交到 `main`）：只含轉址用的 `index.html`、`404.html`、自毀 `sw.js` 與 `.nojekyll`。Pages 來源設成 `redirect` 分支的 `/`，舊網址會轉到對應的 pages.dev 路徑並保留 query 與 hash。
+
+## Word 輸出：信息綱目範例格式（v0.10.0）
+綱目文件按「存 Word」會問要用哪一種格式：「網站格式（三色）」或「信息綱目範例格式」。
+範例格式用 `templates/lsm-outline.docx`（使用者提供的「信息綱目格式書寫範例.docx」，內文換成 `{{body}}`）當底稿，
+用 docx 的 `patchDocument` 填入段落，套範例的段落樣式 01～13：編號 壹→一→1→a→(一)→(1)→(a)，編號後全形空白，出處前「—」，經文一節一行「太1:14 ⇥ 經文」。

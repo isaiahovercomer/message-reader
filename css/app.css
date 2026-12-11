@@ -180,6 +180,10 @@ body.standalone { display: block; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .actions button { flex: 1 1 calc(33.3% - 6px); min-height: 44px; border: 1px solid var(--line); background: var(--card); border-radius: 10px; font-weight: 600; font-size: 15px; cursor: pointer; color: var(--fg); }
 .actions button:hover, .actions button:focus-visible { border-color: var(--accent); color: var(--accent); }
+.docxmenu { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; }
+.docxmenu[hidden] { display: none; }
+.docxmenu > span { flex: 1 1 100%; font-size: 14px; color: var(--muted, #666); }
+.docxmenu button { flex: 1 1 40% !important; }
 .actions button.line { background: #06C755; border-color: #06C755; color: #fff; }
 @media (min-width: 720px) { .actions button { flex: 1 1 0; } }
 @page { size: A4; margin: 20mm 27mm; }

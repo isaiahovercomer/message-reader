@@ -8,7 +8,7 @@ import { mountOutlineNav } from './outline-nav.js';
 import { attachVerses } from './verses.js';
 import { autoOutline } from './outline-auto.js';
 import { openEditor as openRichEditor } from './editor.js';
-import { buildDocx, downloadOrShare } from './export.js';
+import { buildDocx, buildDocxLsm, downloadOrShare } from './export.js';
 import { LIFF_ID, liffShareUrl, liffShareFlow } from './liff-share.js';
 import { shareLink, shareText, lineShareUrl, unpackDoc, fetchShared, publishDoc, docLink, api } from './share.js';
 import { currentUser, startLogin, completeLogin, logout, dropSession } from './auth.js';
@@ -379,6 +379,11 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
       <button type="button" data-a="txt">存 TXT</button>
       <button type="button" data-a="docx">存 Word</button>
       <button type="button" data-a="pdf">存 PDF</button>
+      <div class="docxmenu" id="docxmenu" hidden>
+        <span>Word 要用哪一種格式？</span>
+        <button type="button" data-a="docx-std">網站格式（三色）</button>
+        <button type="button" data-a="docx-lsm">信息綱目範例格式</button>
+      </div>
     </div>
     <p class="hint versenote" id="versenote" hidden></p>
     <article class="reader-article doc" id="article" lang="zh-Hant"></article>
@@ -551,9 +556,15 @@ function mountToolbar(doc) {
         break;
       }
       case 'docx': {
+        // 綱目：讓使用者選「網站格式」或「信息綱目格式書寫範例」的格式
+        if (doc.mode === 'outline') { const m = document.getElementById('docxmenu'); if (m) { m.hidden = !m.hidden; break; } }
+        act('docx-std'); break;
+      }
+      case 'docx-std': case 'docx-lsm': {
+        const m = document.getElementById('docxmenu'); if (m) m.hidden = true;
         toast('正在產生 Word…');
         try {
-          const blob = await buildDocx(await currentBlocks(doc), { name: showTitle(doc.title) });
+          const blob = await (a === 'docx-lsm' ? buildDocxLsm : buildDocx)(await currentBlocks(doc), { name: showTitle(doc.title) });
           await downloadOrShare(blob, safeName(showTitle(doc.title)) + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
           toast('已存成 Word');
         } catch (e) { alert('Word 匯出失敗：' + e.message); }

@@ -121,6 +121,13 @@ const DASHED = new RegExp(`[ 　]*(?:—|－|─|–|―|-{1,2})[ 　]*(${CHUNK_
 const BOOK_END = new RegExp(`(?<=[\\u3400-\\u9fff」』）)A-Za-z0-9])[ 　]*(${CHUNK_BOOK})$`);
 const BARE_END = new RegExp(`[ 　]+(${CHUNK_BARE})$`);
 
+// 聖經人名、地名、書名的最後一個字剛好是書卷簡稱（提摩太的「太」＝馬太福音、摩西的「西」＝歌羅西書…）：
+// 出處緊接在這些詞後面時，那個字是名字的一部分，不是書卷，例如「保羅和提摩太一1」＝腓立比書一1
+const NAME_ENDS = ['提摩太', '加拉太', '馬太', '猶太', '希伯來', '歌羅西', '摩西', '路加', '馬可', '彼得', '路得', '提多', '彼拉多', '腓利門', '所羅門',
+  '約書亞', '以賽亞', '撒迦利亞', '俄巴底亞', '以利亞', '馬利亞', '瑪利亞', '撒瑪利亞', '亞細亞', '庇哩亞', '挪亞', '亞拿尼亞', '西番雅', '哈該', '約伯', '雅歌', '哀歌',
+  '約珥', '約拿', '亞拿', '哈拿', '那鴻', '以西結', '以斯拉', '撒拉', '西拉', '百基拉', '亞居拉', '掃羅', '使徒行傳', '傳道', '保羅', '大數的掃羅'];
+const NAME_END_RE = new RegExp(`(?:${NAME_ENDS.sort((a, b) => b.length - a.length).join('|')})$`);
+
 /** 綱目點的文字：結尾若是經節出處，前面放「─」 */
 export function addRefDash(text) {
   let t = String(text || '');
@@ -131,7 +138,15 @@ export function addRefDash(text) {
   let r;
   const full = c => c.replace(/[ 　]*,[ 　]*/g, '，');          // 出處裏的逗號用全形
   if ((r = core.match(DASHED))) core = core.slice(0, r.index) + '─' + full(r[1]);
-  else if ((r = core.match(BOOK_END))) core = core.slice(0, r.index).replace(/[ 　]+$/, '') + '─' + full(r[1]);
+  else if ((r = core.match(BOOK_END))) {
+    const ab = r[1].match(new RegExp(`^(?:參)?(${ABBR})`))[1];
+    const before = core.slice(0, r.index).replace(/[ 　]+$/, '');
+    const glued = before.length === r.index;            // 簡稱緊接在前面的字後面（沒有空白）
+    if (ab.length === 1 && glued && NAME_END_RE.test(before + ab)) {
+      // 是名字的最後一個字：破折號放在名字後面，出處只剩章節（沿用這份綱目的書卷）
+      core = before + ab + '─' + full(r[1].slice(r[1].indexOf(ab) + 1));
+    } else core = before + '─' + full(r[1]);
+  }
   else if ((r = core.match(BARE_END)) && /\d/.test(r[1]) && r.index > 0) core = core.slice(0, r.index) + '─' + full(r[1]);
   return core + punct;
 }

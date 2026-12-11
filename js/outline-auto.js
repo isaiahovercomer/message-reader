@@ -148,6 +148,23 @@ const NAME_ENDS = ['提摩太', '加拉太', '馬太', '猶太', '希伯來', '�
   '約珥', '約拿', '亞拿', '哈拿', '那鴻', '以西結', '以斯拉', '撒拉', '西拉', '百基拉', '亞居拉', '掃羅', '使徒行傳', '傳道', '保羅', '大數的掃羅'];
 const NAME_END_RE = new RegExp(`(?:${NAME_ENDS.sort((a, b) => b.length - a.length).join('|')})$`);
 
+// 綱目文字優先：出處前面那個字如果跟前面的字組成一個詞（聖徒、使徒、應該、出來…），它是綱目文字，不是書卷簡稱。
+// 例如「經歷基督與關心聖徒一20～21」＝關心聖徒─一20～21，不是使徒行傳一20～21
+const WORDS = ['聖徒', '使徒', '信徒', '門徒', '教徒', '學徒', '歹徒',
+  '付出', '指出', '顯出', '發出', '生出', '流出', '活出', '說出', '看出', '走出', '傳出', '舉出', '列出', '提出', '突出', '分出', '湧出', '產出',
+  '獲得', '曉得', '使得', '覺得', '記得', '值得', '懂得', '取得', '贏得', '認得', '捨得', '免得', '總得',
+  '勝利', '權利', '順利', '便利', '人民', '選民', '子民', '國民', '經書', '讀書', '聖書', '書信',
+  '君王', '國王', '為王', '作王', '掌王', '時代', '世代', '交代', '後代', '取代', '替代', '詩歌', '唱歌', '讚美詩',
+  '如何', '任何', '為何', '幾何', '應該', '不可', '寧可', '許可', '認可', '道路', '走路', '出路', '生路', '窄路', '新約', '舊約', '盟約', '立約', '契約',
+  '增加', '更加', '參加', '附加', '東西', '大門', '窄門', '進門', '出門', '出來', '起來', '將來', '原來', '後來', '從來', '未來', '回來', '下來', '上來', '過來', '進來', '本來', '向來', '帶來', '到來',
+  '優雅', '文雅', '團結', '聯結', '連結', '終結', '總結', '歸結', '悲哀', '宣傳', '流傳', '相傳', '比賽', '不但', '開啟', '戰士', '人士', '博士', '教士', '一番', '森林', '基督徒'];
+const WORD_RE = new RegExp(`(?:${WORDS.sort((a, b) => b.length - a.length).join('|')})$`);
+// 已經有「─」的（例如之前自動加錯的「聖─徒一20」）：只認「─」前面那個字幾乎不會自己收尾的詞，免得把「相信─徒十六31」改壞
+const STRONG = ['聖徒', '使徒', '應該', '如何', '任何', '為何', '曉得', '獲得', '東西', '將來', '原來', '從來', '未來', '基督徒'];
+const STRONG_RE = new RegExp(`(?:${STRONG.join('|')})$`);
+const isTextWord = (before, ab, strict) => ab.length === 1 && (NAME_END_RE.test(before + ab) || (strict ? STRONG_RE : WORD_RE).test(before + ab));
+const bookOf = chunk => { const m = chunk.match(new RegExp(`^(?:參)?(${ABBR})`)); return m ? m[1] : ''; };
+
 /** 綱目點的文字：結尾若是經節出處，前面放「─」 */
 export function addRefDash(text) {
   let t = String(text || '');
@@ -157,12 +174,17 @@ export function addRefDash(text) {
   let core = m[1].replace(/[ 　]+$/, ''), punct = m[2];
   let r;
   const full = c => c.replace(/[ 　]*,[ 　]*/g, '，');          // 出處裏的逗號用全形
-  if ((r = core.match(DASHED))) core = core.slice(0, r.index) + '─' + full(r[1]);
+  if ((r = core.match(DASHED))) {
+    const before = core.slice(0, r.index), ab = bookOf(r[1]);
+    const tight = /^[─—－–―-]/.test(core.slice(r.index));   // 「─」緊貼前面的字
+    if (ab && tight && /^[^參]/.test(r[1]) && isTextWord(before, ab, true)) core = before + ab + '─' + full(r[1].slice(ab.length));
+    else core = before + '─' + full(r[1]);
+  }
   else if ((r = core.match(BOOK_END))) {
-    const ab = r[1].match(new RegExp(`^(?:參)?(${ABBR})`))[1];
+    const ab = bookOf(r[1]);
     const before = core.slice(0, r.index).replace(/[ 　]+$/, '');
     const glued = before.length === r.index;            // 簡稱緊接在前面的字後面（沒有空白）
-    if (ab.length === 1 && glued && NAME_END_RE.test(before + ab)) {
+    if (glued && !/^參/.test(r[1]) && isTextWord(before, ab, false)) {
       // 是名字的最後一個字：破折號放在名字後面，出處只剩章節（沿用這份綱目的書卷）
       core = before + ab + '─' + full(r[1].slice(r[1].indexOf(ab) + 1));
     } else core = before + '─' + full(r[1]);

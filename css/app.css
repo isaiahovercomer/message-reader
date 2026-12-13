@@ -244,7 +244,7 @@ html.editing-open, html.editing-open body { overflow: hidden; }
 .acct-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-btn img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
 .acct-btn.login { padding: 4px 12px; background: #06C755; border-color: #06C755; color: #fff; font-weight: 700; }
-.line-ico { font: 800 11px var(--ui); background: #fff; color: #06C755; border-radius: 6px; padding: 1px 4px; }
+.line-ico { font: 800 12px var(--ui); background: #fff; color: #06C755; border-radius: 6px; padding: 1px 4px; }
 .acct-menu { position: absolute; right: 0; top: calc(100% + 6px); width: 260px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.15); z-index: 40; }
 .acct-menu[hidden] { display: none; }
 .acct-menu .btn { width: 100%; }

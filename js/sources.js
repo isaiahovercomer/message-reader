@@ -2,6 +2,7 @@
 import { docxText } from './docx-read.js';
 import { joinGeometricLines, textToLines, markdownToLines, htmlToLines, normalizeLine } from './clean.js';
 import { ocrImage, ocrLoaded } from './ocr.js';
+import { pageTables } from './pdf-table.js';
 
 let pdfLoading;
 function pdfLib() {
@@ -31,7 +32,9 @@ function pdfPageLines(content, viewport) {
   }).sort((a, b) => a.y - b.y || a.x0 - b.x0);
   const lines = [];
   for (const it of items) {
-    const line = lines.find(l => Math.abs(l.y - it.y) < Math.min(l.h, it.h) * 0.5);
+    // 同一行：高度差不多（大標題和旁邊的小字不併成一行）
+    const near = l => l.items.some(o => Math.max(o.x0, it.x0) - Math.min(o.x1, it.x1) < Math.min(o.h, it.h) * 0.8);   // 左右緊貼（「第 2240 期」）
+    const line = lines.find(l => Math.abs(l.y - it.y) < Math.max(Math.min(l.h, it.h) * 0.5, 2) && (Math.max(l.h, it.h) / Math.min(l.h, it.h) < 1.6 || near(l)));
     if (line) { line.items.push(it); line.h = Math.max(line.h, it.h); }
     else lines.push({ y: it.y, h: it.h, items: [it] });
   }
@@ -47,8 +50,37 @@ function pdfPageLines(content, viewport) {
       }
       text += it.str;
     });
-    return { text, x0: l.items[0].x0, x1: Math.max(...l.items.map(x => x.x1)), h: l.h };
+    return { text, x0: l.items[0].x0, x1: Math.max(...l.items.map(x => x.x1)), h: l.h, y: l.y };
   });
+}
+
+/**
+ * 一頁 PDF → 行：數字表格換成 Markdown 表格行；字比內文大的短行標上 head（字級倍數），之後拿來分頁籤。
+ */
+function pdfPage(content, viewport) {
+  const lines = pdfPageLines(content, viewport);
+  const items = content.items.filter(it => it.str && it.str.trim()).map(it => {
+    const t = it.transform; const h = Math.hypot(t[2], t[3]) || it.height || 10;
+    return { s: it.str, x: t[4], y: viewport.height - t[5], h, w: it.width || h * it.str.length };
+  });
+  let tables = [];
+  try { tables = pageTables(items); } catch (e) { console.warn('表格辨識失敗', e); }
+  // 內文字級：字數最多的字級
+  const byH = new Map();
+  for (const l of lines) { const k = Math.round(l.h); byH.set(k, (byH.get(k) || 0) + l.text.length); }
+  const body = [...byH.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 12;
+  const out = [];
+  for (const l of lines) {
+    if (tables.some(t => l.y >= t.y0 - 0.5 && l.y <= t.y1 + 0.5)) continue;
+    const plain = l.text.replace(/[\s　]/g, '');
+    const ratio = l.h / body;
+    out.push(ratio >= 1.25 && plain.length <= 30 ? { ...l, head: Math.round(ratio * 100) / 100 } : l);
+  }
+  for (const t of tables) {
+    out.push({ text: '｜表格｜', kind: 'table', md: t.lines, x0: 0, x1: viewport.width, h: body, y: t.y0 });
+    t.after.forEach((a, i) => out.push({ text: a, x0: 0, x1: 0, h: body, y: t.y1 + 0.01 * (i + 1), kind: 'after' }));
+  }
+  return out.sort((a, b) => a.y - b.y);
 }
 
 const OCR_NOTE = '第一次辨識要先下載辨識模型（約 45MB），請稍候；之後就不用再下載。';
@@ -62,7 +94,7 @@ async function readPdf(file, progress) {
     progress((i - 1) / pdf.numPages, `讀取第 ${i}／${pdf.numPages} 頁`);
     const page = await pdf.getPage(i);
     const viewport = page.getViewport({ scale: 1 });
-    const lines = pdfPageLines(await page.getTextContent(), viewport);
+    const lines = pdfPage(await page.getTextContent(), viewport);
     const chars = lines.reduce((n, l) => n + l.text.replace(/\s/g, '').length, 0);
     if (chars >= 24) { pages.push({ lines }); continue; }
     // 掃描頁：畫成圖再 OCR
@@ -80,7 +112,7 @@ async function readPdf(file, progress) {
   }
   try { pdf.destroy(); } catch {}
   const lines = joinGeometricLines(pages);
-  return { lines, indents: lines.indents, ocrPages, pageCount: pdf.numPages };
+  return { lines, indents: lines.indents, heads: lines.heads, ocrPages, pageCount: pdf.numPages };
 }
 
 /** 文字檔：先試 UTF-8，不是就當 Big5（台灣常見的舊 TXT） */
@@ -98,7 +130,7 @@ export async function readFile(file, progress = () => {}) {
   const type = file.type || '';
   if (ext === 'pdf' || type === 'application/pdf') {
     const r = await readPdf(file, progress);
-    return { lines: r.lines, indents: r.indents, title: baseName(name), kind: r.ocrPages ? `PDF（${r.ocrPages} 頁 OCR）` : 'PDF' };
+    return { lines: r.lines, indents: r.indents, heads: r.heads, title: baseName(name), kind: r.ocrPages ? `PDF（${r.ocrPages} 頁 OCR）` : 'PDF' };
   }
   if (ext === 'docx') {
     progress(0.3, '讀取 Word 檔');

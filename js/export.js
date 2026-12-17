@@ -45,6 +45,20 @@ function docxRFonts(east, { kind = 'body' } = {}) {
   return { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: name || '新細明體', cs: 'Times New Roman' };
 }
 
+/** 表格 block → docx Table（表頭粗體、數字靠右） */
+function docxTable(D, b, { font, size = 20 } = {}) {
+  const cell = (t, head) => new D.TableCell({
+    children: [new D.Paragraph({ alignment: /^-?[\d,]+(?:\.\d+)?%?$/.test(t) ? D.AlignmentType.RIGHT : D.AlignmentType.LEFT,
+      children: [new D.TextRun({ text: String(t ?? ''), bold: !!head, size, ...(font ? { font } : {}) })] })],
+    margins: { top: 30, bottom: 30, left: 60, right: 60 },
+  });
+  return new D.Table({
+    width: { size: 100, type: D.WidthType.PERCENTAGE },
+    rows: [new D.TableRow({ tableHeader: true, children: b.head.map(h => cell(h, true)) }),
+      ...b.rows.map(r => new D.TableRow({ children: b.head.map((_, i) => cell(r[i] ?? '', false)) }))],
+  });
+}
+
 export async function buildDocx(blocks, { name = '' } = {}) {
   if (!window.docx) await loadScript(new URL('../vendor/docx.iife.js', import.meta.url).href);
   const D = window.docx;
@@ -62,9 +76,14 @@ export async function buildDocx(blocks, { name = '' } = {}) {
   const spacing = { line: 330, before: 0, after: 0 };
   const page = { width: 11906, height: 16838 }; // A4
   const paras = [];
+  let tabNo = 0;
   for (const b of suppliedBlocks(blocks)) {
     const lv = b.level || 0;
     switch (b.k) {
+      case 'tabmark':   // 頁籤：每個頁籤從新的一頁開始，名稱當大標題
+        paras.push(new D.Paragraph({ pageBreakBefore: tabNo++ > 0, heading: D.HeadingLevel.HEADING_1, spacing: { after: 160 }, children: [new D.TextRun({ text: b.name, bold: true, size: 32, font: font('微軟正黑體'), color: '2F3343' })] }));
+        break;
+      case 'table': paras.push(docxTable(D, b, { font: font(FONT_BODY) })); paras.push(new D.Paragraph({ children: [] })); break;
       case 'doctitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 120 }, children: runs(b, { font: '微軟正黑體', size: 28, bold: true }) })); break;
       case 'subject': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { font: FONT_TITLE, kind: 'kai', size: 36 }) })); break;
       case 'msgno': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: runs(b, { font: FONT_TITLE, kind: 'kai', size: 31 }) })); break;
@@ -156,8 +175,11 @@ export async function buildDocxLsm(blocks, { name = '' } = {}) {
   const plainOf = b => b.runs.map(r => r.t).join('');
   const count = {};
   const paras = [];
+  let tabNo = 0;
   for (const b of suppliedBlocks(blocks)) {
     const lv = Math.min(b.level || 0, 7);
+    if (b.k === 'tabmark') { for (const k in count) count[k] = 0; paras.push(new D.Paragraph({ style: '01', pageBreakBefore: tabNo++ > 0, children: [new D.TextRun({ text: b.name })] })); continue; }
+    if (b.k === 'table') { paras.push(docxTable(D, b)); paras.push(new D.Paragraph({ children: [] })); continue; }
     if (b.k !== 'verses' && /^(參考書目|參考書報|參讀|Reference)/.test(plainOf(b))) { paras.push(new D.Paragraph({ style: '13', children: runs(b) })); continue; }
     switch (b.k) {
       case 'doctitle': case 'subject': paras.push(new D.Paragraph({ style: '01', children: runs(b) })); break;

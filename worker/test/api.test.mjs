@@ -87,3 +87,21 @@ test('登入前分享的文件可以認領；登出後通行證失效；刪除',
   await worker.fetch(authed('DELETE', '/api/session', a), e);
   assert.equal((await worker.fetch(authed('GET', '/api/me', a), e)).status, 401);
 });
+
+test('不分享的頁籤：公開內容沒有，全文只給帶鑰匙的上傳者', async () => {
+  const e = env();
+  const full = '@@ 報告事項\n一　報告\n@@ 人數統計\n| 大區 | 主日 |';
+  const r = await worker.fetch(req('POST', '/api/docs', { body: { title: '週訊', text: '@@ 報告事項\n一　報告', full, hidden: ['人數統計'] } }), e);
+  const { id, key } = await r.json();
+  const pub = await (await worker.fetch(req('GET', '/api/docs/' + id), e)).json();
+  assert.equal(pub.text.includes('人數統計'), false); assert.equal(pub.full, undefined); assert.equal(pub.hidden, undefined);
+  const own = await (await worker.fetch(req('GET', '/api/docs/' + id, { key }), e)).json();
+  assert.equal(own.full, full); assert.deepEqual(own.hidden, ['人數統計']);
+  const bad = await (await worker.fetch(req('GET', '/api/docs/' + id, { key: 'wrong' }), e)).json();
+  assert.equal(bad.full, undefined);
+  // 全部改回分享：不再存全文
+  await worker.fetch(req('PUT', '/api/docs/' + id, { body: { title: '週訊', text: full, full: null, hidden: [] }, key }), e);
+  const again = await (await worker.fetch(req('GET', '/api/docs/' + id, { key }), e)).json();
+  assert.equal(again.full, undefined); assert.equal(again.text, full);
+  assert.equal(validDoc({ text: 'x', hidden: [1] }), '頁籤設定不對');
+});

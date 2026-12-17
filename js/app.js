@@ -1,7 +1,9 @@
 // 主恢復信息文字閱讀：首頁（匯入）＋閱讀頁（排版、字體大小、繁簡、底色、目錄、校對、下載）
 import { VERSION } from './version.js';
 import { readFile, readImages, readUrl, readPasted } from './sources.js';
-import { detectMode, guessTitle, buildBlocks, blocksToPlain } from './build.js';
+import { detectMode, guessTitle, buildBlocks, buildDocBlocks, blocksToPlain } from './build.js';
+import { detectTabs, splitTabs, isTabLine, tabNames } from './tabs.js';
+import { ALL, tabFromHash, rememberTab, rememberedTab, tabBarHtml, tabTocHtml, sortTable, onSwipe } from './tab-ui.js';
 import { renderBlocks } from './render.js';
 import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
 import { mountOutlineNav } from './outline-nav.js';
@@ -208,13 +210,22 @@ async function importUrl(url, { replace = false } = {}) {
 async function finishImport(r, { source = '', url = '', keepUrl = false } = {}) {
   progress(0.95, '整理排版…');
   await loadOpenCC();
-  const entries = r.lines.map((l, i) => ({ text: s2t(l), indent: r.indents ? r.indents[i] : null })).filter(e => e.text.trim());
+  // 簡轉繁時，原文已經是正體的「台」「叁」不要被改成「臺」「叄」
+  const keepOrig = new Set(['台', '叁']);
+  const conv = l => { const c = s2t(l); if (c.length !== l.length) return c; let o = ''; for (let i = 0; i < c.length; i++) o += keepOrig.has(l[i]) ? l[i] : c[i]; return o; };
+  const entries0 = r.lines.map((l, i) => ({ text: conv(l), indent: r.indents ? r.indents[i] : null, head: r.heads ? r.heads[i] || 0 : 0 })).filter(e => e.text.trim());
+  if (!entries0.length) throw new Error('沒有讀到文字。若是掃描檔或照片，請確認字清楚。');
+  // 依副標題自動分頁籤（週訊固定欄名、壹貳叁、統計表、大字標題）
+  const entries = detectTabs(entries0);
   let lines = entries.map(e => e.text);
-  if (!lines.length) throw new Error('沒有讀到文字。若是掃描檔或照片，請確認字清楚。');
-  // 綱目：統一編號寫法，依原檔縮排替沒編號的行補上下一階層的編號
+  // 綱目：統一編號寫法，依原檔縮排替沒編號的行補上下一階層的編號（有頁籤時每個頁籤各自判斷）
   const auto = autoOutline(entries);
   const mode = detectMode(auto);
-  if (mode === 'outline') lines = auto;
+  if (lines.some(isTabLine)) {
+    const A = splitTabs(auto), R = splitTabs(lines);
+    lines = [...R.head];
+    R.tabs.forEach((t, i) => { const a = A.tabs[i]; lines.push('@@ ' + t.name, ...(a && detectMode(a.lines) === 'outline' ? a.lines : t.lines)); });
+  } else if (mode === 'outline') lines = auto;
   const doc = {
     id: newId(), title: guessTitle(lines, r.title), kind: r.kind, source, url, mode,
     text: lines.join('\n'), created: Date.now(), updated: Date.now(),
@@ -269,8 +280,9 @@ async function syncCloud() {
 }
 /** 雲端版本比較新（別的裝置改過）或只有標題的文件：打開前先抓內容 */
 async function refreshFromCloud(doc) {
-  const d = await fetchShared(doc.share.id);
-  Object.assign(doc, { title: d.title, mode: d.mode, text: d.text, stub: false, stale: false });
+  const d = await fetchShared(doc.share.id, doc.share.key);
+  Object.assign(doc, { title: d.title, mode: d.mode, text: d.full || d.text, stub: false, stale: false });
+  if (d.full) doc.hiddenTabs = d.hidden || [];
   doc.updated = Date.now();
   doc.share = { ...doc.share, ver: doc.updated, remote: d.updated };
   if (d.mine) { doc.owned = true; doc.received = false; }
@@ -331,9 +343,10 @@ async function openSharedId(id) {
   if (mine && (mine.share.key || mine.owned) && mine.updated !== mine.share.ver) return openDoc(mine.id, { keepUrl: true });
   main.innerHTML = '<div id="prog" class="prog"><i class="spin" aria-hidden="true"></i><span id="progtext">讀取分享的信息…</span><div class="bar"><i id="progbar" style="width:40%"></i></div></div>';
   try {
-    const d = await fetchShared(id);
+    const d = await fetchShared(id, mine && mine.share && mine.share.key);
     const doc = mine || { id: newId(), received: true, kind: '分享連結', source: '別人分享的連結', url: '', created: Date.now() };
-    Object.assign(doc, { title: d.title, mode: d.mode, text: d.text, updated: Date.now(), stub: false, stale: false });
+    Object.assign(doc, { title: d.title, mode: d.mode, text: d.full || d.text, updated: Date.now(), stub: false, stale: false });
+    if (d.full) doc.hiddenTabs = d.hidden || [];                 // 上傳者本人：拿到含「不分享」頁籤的全文
     doc.share = { ...(doc.share || {}), id, ver: doc.updated, remote: d.updated };
     if (d.mine) { doc.owned = true; doc.received = false; if (doc.kind === '分享連結') doc.kind = '我的文件'; }   // LINE 登入的上傳者本人
     putDoc(doc);
@@ -386,10 +399,14 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
       </div>
     </div>
     <p class="hint versenote" id="versenote" hidden></p>
+    <div class="reader-article doc dochead" id="dochead" lang="zh-Hant" hidden></div>
+    <nav class="tabbar" id="tabbar" role="tablist" aria-label="頁籤" hidden></nav>
     <article class="reader-article doc" id="article" lang="zh-Hant"></article>
     <p class="src hint">${doc.url ? `來源：<a href="${esc(doc.url)}" target="_blank" rel="noopener">${esc(doc.url)}</a>` : `來源：${esc(doc.source || doc.kind || '')}`}</p>`;
+  curTab = null;
   paintArticle(doc);
   mountToolbar(doc);
+  wireTabs(doc);
   if (location.hash) setTimeout(() => { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }, 60);
   if (wantEdit) {
     if (new URLSearchParams(location.search).has('edit')) history.replaceState(null, '', `?doc=${encodeURIComponent(doc.id)}`);
@@ -409,19 +426,25 @@ function convFn() {
 /** 文件 blocks；綱目且開了「附經文」時，照生成器在每一點下面附上恢復本經文 */
 const verseCache = new Map();
 async function docBlocks(doc, { withVerses = prefs.verses } = {}) {
-  const blocks = buildBlocks(doc.text.split('\n'), doc.mode);
-  if (doc.mode !== 'outline' || !withVerses) return blocks;
+  const blocks = buildDocBlocks(doc.text.split('\n'), doc.mode);
+  if (!blocks.some(b => b.k === 'point') || !withVerses) return blocks;
   const key = doc.id + '|' + doc.updated;
-  if (!verseCache.has(key)) verseCache.set(key, attachVerses(blocks).catch(() => blocks));
+  if (!verseCache.has(key)) verseCache.set(key, attachVerses(blocks).then(withTabs).catch(() => blocks));
   return verseCache.get(key);
+}
+/** 附上的經文 block 跟着上一個 block 的頁籤 */
+function withTabs(blocks) {
+  let tab; const out = blocks.map(b => { if (b.tab !== undefined) { tab = b.tab; return b; } return tab === undefined ? b : { ...b, tab }; });
+  out.added = blocks.added; out.missed = blocks.missed;
+  return out;
 }
 
 let paintSeq = 0;
 function paintArticle(doc) {
   const seq = ++paintSeq;
-  const blocks = buildBlocks(doc.text.split('\n'), doc.mode);
+  const blocks = buildDocBlocks(doc.text.split('\n'), doc.mode);
   drawBlocks(doc, blocks);
-  if (doc.mode === 'outline' && prefs.verses) {
+  if (blocks.some(b => b.k === 'point') && prefs.verses) {
     const note = $('#versenote');
     if (note) { note.hidden = false; note.textContent = '正在附上恢復本經文…'; }
     docBlocks(doc).then(withV => {
@@ -441,10 +464,33 @@ function paintArticle(doc) {
   return blocks;
 }
 
+let curTab = null, curBlocks = null;
 function drawBlocks(doc, blocks) {
-  const art = $('#article');
-  art.innerHTML = renderBlocks(blocks, { conv: convFn() });
-  art.dataset.mode = doc.mode;
+  curBlocks = blocks;
+  const art = $('#article'), bar = $('#tabbar'), head = $('#dochead');
+  const tabs = blocks.filter(b => b.k === 'tabmark');
+  let mode = doc.mode;
+  if (tabs.length && bar && head) {
+    const names = tabs.map(t => t.name);
+    if (curTab == null || (curTab !== ALL && !names.includes(curTab))) curTab = tabFromHash(names) || rememberedTab(doc.id, names) || names[0];
+    const headBlocks = blocks.filter(b => b.tab === -1);
+    head.innerHTML = headBlocks.length ? renderBlocks(headBlocks, { conv: convFn() }) : '';
+    head.hidden = !headBlocks.length;
+    bar.hidden = false;
+    bar.innerHTML = tabBarHtml(tabs, curTab, { hidden: doc.hiddenTabs || [], owner: canEdit(doc) });
+    const on = bar.querySelector('.tab.on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+    let show;
+    if (curTab === ALL) show = blocks.filter(b => b.tab !== -1);
+    else { const ti = names.indexOf(curTab); show = blocks.filter(b => b.tab === ti && b.k !== 'tabmark'); mode = (show.find(b => b.mode) || {}).mode || doc.mode; }
+    art.innerHTML = (curTab === ALL ? '' : tabTocHtml(show, convFn())) + renderBlocks(show, { conv: convFn() });
+    art.dataset.tab = curTab === ALL ? 'all' : curTab;
+  } else {
+    if (bar) bar.hidden = true;
+    if (head) { head.hidden = true; head.innerHTML = ''; }
+    art.innerHTML = renderBlocks(blocks, { conv: convFn() });
+    delete art.dataset.tab;
+  }
+  art.dataset.mode = mode;
   art.querySelectorAll('.anc').forEach(b => b.addEventListener('click', async e => {
     e.stopPropagation();
     const link = location.href.split('#')[0] + '#' + b.dataset.anchor;
@@ -455,6 +501,88 @@ function drawBlocks(doc, blocks) {
   document.querySelectorAll('.outline-nav,.onav-fab,.onav-backdrop,.onav-drawer').forEach(n => n.remove());
   document.body.classList.remove('has-onav');
   cleanupNav = mountOutlineNav(art, {}) || (() => {});
+}
+
+/** 換頁籤：網址改成 #t=頁籤名、記住這一篇看到哪個頁籤、捲回頁籤列 */
+function switchTab(doc, name) {
+  if (!curBlocks) return;
+  curTab = name; rememberTab(doc.id, name);
+  history.replaceState(null, '', location.pathname + location.search + '#t=' + encodeURIComponent(name === ALL ? '全部' : name));
+  drawBlocks(doc, curBlocks);
+  const bar = $('#tabbar');
+  if (bar) { const top = bar.getBoundingClientRect().top + window.scrollY - 2; if (window.scrollY > top) window.scrollTo({ top }); }
+}
+function wireTabs(doc) {
+  const bar = $('#tabbar'), art = $('#article');
+  if (!bar || !art) return;
+  const top = $('.top'); if (top) document.documentElement.style.setProperty('--top-h', top.offsetHeight + 'px');
+  bar.addEventListener('click', e => {
+    const b = e.target.closest('[data-tab]');
+    if (b) return switchTab(doc, b.dataset.tab);
+    if (e.target.closest('[data-tabmanage]')) openTabManager(doc);
+  });
+  bar.addEventListener('keydown', e => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    const btns = [...bar.querySelectorAll('[data-tab]')]; const i = btns.findIndex(x => x.classList.contains('on'));
+    const n = btns[Math.max(0, Math.min(btns.length - 1, i + (e.key === 'ArrowRight' ? 1 : -1)))];
+    if (n) { switchTab(doc, n.dataset.tab); const again = $('#tabbar .tab.on'); if (again) again.focus(); }
+  });
+  art.addEventListener('click', e => {
+    const th = e.target.closest('th[data-c]'); if (th) { sortTable(th); return; }
+    const g = e.target.closest('[data-goto]');
+    if (g) { const t = document.getElementById(g.dataset.goto); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  });
+  art.addEventListener('change', e => {
+    if (!e.target.matches('[data-hidetot]')) return;
+    const wrap = e.target.closest('.tbl-opt').nextElementSibling;
+    if (wrap) wrap.classList.toggle('hide-tot', e.target.checked);
+  });
+  art.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('th[data-c]')) { e.preventDefault(); sortTable(e.target); } });
+  onSwipe(art, d => {
+    if (bar.hidden) return;
+    const names = [...bar.querySelectorAll('[data-tab]')].map(b => b.dataset.tab).filter(n => n !== ALL);
+    const i = names.indexOf(curTab); if (i < 0) return;
+    const n = names[i + d]; if (n) { switchTab(doc, n); toast(n); }
+  });
+}
+/** 存 PDF（列印）時印出全部頁籤，印完回到原本的頁籤 */
+let printRestore = null;
+window.addEventListener('beforeprint', () => {
+  const doc = currentDocId && findDoc(currentDocId);
+  if (!doc || !curBlocks || curTab === ALL || $('#tabbar')?.hidden !== false) return;
+  printRestore = curTab; curTab = ALL; drawBlocks(doc, curBlocks);
+});
+window.addEventListener('afterprint', () => {
+  const doc = currentDocId && findDoc(currentDocId);
+  if (printRestore == null || !doc || !curBlocks) return;
+  curTab = printRestore; printRestore = null; drawBlocks(doc, curBlocks);
+});
+/** 頁籤設定：哪些頁籤分享給別人看 */
+function openTabManager(doc) {
+  const names = tabNames(doc.text);
+  const hide = new Set(doc.hiddenTabs || []);
+  const back = document.createElement('div');
+  back.className = 'tabmgr-back';
+  back.innerHTML = `<div class="tabmgr" role="dialog" aria-modal="true" aria-label="頁籤設定">
+    <h3>分享時要顯示哪些頁籤？</h3>
+    <p class="hint">取消勾選的頁籤只有你自己看得到；別人打開分享連結或 LINE 圖卡都看不到，也不會存到分享的內容裏。</p>
+    <div class="tm-list">${names.map(n => `<label class="tm-row"><input type="checkbox" value="${esc(n)}" ${hide.has(n) ? '' : 'checked'}><span>${esc(n)}</span></label>`).join('')}</div>
+    <p class="hint">要改頁籤名稱、加頁籤或合併：按「✎ 編輯」，頁籤名稱可以直接改；在「這一段是」選「頁籤」就從那一段開始新的頁籤。</p>
+    <div class="tm-btns"><button type="button" class="btn" data-x="cancel">取消</button><button type="button" class="btn primary" data-x="ok">儲存</button></div>
+  </div>`;
+  const close = () => back.remove();
+  back.addEventListener('click', e => {
+    if (e.target === back || e.target.closest('[data-x="cancel"]')) return close();
+    if (!e.target.closest('[data-x="ok"]')) return;
+    const off = [...back.querySelectorAll('input')].filter(i => !i.checked).map(i => i.value);
+    if (off.length >= names.length) { toast('至少要分享一個頁籤'); return; }
+    doc.hiddenTabs = off; doc.updated = Date.now(); putDoc(doc);
+    close(); paintArticle(doc);
+    toast(off.length ? `已設定：${off.join('、')} 不分享` : '全部頁籤都會分享');
+    syncShare(doc);
+  });
+  document.body.append(back);
+  const first = back.querySelector('input'); if (first) first.focus();
 }
 
 function mountToolbar(doc) {
@@ -545,7 +673,10 @@ function mountToolbar(doc) {
             : '分享主機暫時連不上，請稍後再試，或改用「存 Word」「存 PDF」。');
           break;
         }
-        const text = shareText(title, r.url);
+        // 正在看某個頁籤（不是第一個）：網址帶上頁籤，標題加上頁籤名
+        const tabsNow = [...document.querySelectorAll('#tabbar [data-tab]')].map(b => b.dataset.tab);
+        const onTab = !$('#tabbar')?.hidden && curTab && curTab !== ALL && curTab !== tabsNow[0] ? curTab : '';
+        const text = onTab ? shareText(`${title}－${onTab}`, r.url + '#t=' + encodeURIComponent(onTab)) : shareText(title, r.url);
         if (a === 'line') {
           const lu = lineShareUrl(text, r.url);
           if (win) win.location.href = lu; else location.href = lu;   // 手機：直接開 LINE App 選聊天室
@@ -608,7 +739,8 @@ async function syncShare(doc) {
 
 async function currentBlocks(doc) {
   const conv = convFn();
-  return (await docBlocks(doc)).map(b => ({ ...b, label: b.label && conv(b.label), runs: b.runs.map(r => ({ ...r, t: conv(r.t) })) }));
+  return (await docBlocks(doc)).map(b => ({ ...b, label: b.label && conv(b.label), runs: b.runs.map(r => ({ ...r, t: conv(r.t) })),
+    ...(b.k === 'table' ? { head: b.head.map(conv), rows: b.rows.map(r => r.map(conv)) } : {}), ...(b.k === 'tabmark' ? { name: conv(b.name) } : {}) }));
 }
 
 function openEditor(doc) {
@@ -617,6 +749,7 @@ function openEditor(doc) {
     toast,
     onSave: ({ text, title, titleSet }) => {
       doc.text = text;
+      if (doc.hiddenTabs) { const ns = tabNames(text); doc.hiddenTabs = doc.hiddenTabs.filter(n => ns.includes(n)); }
       if (titleSet) { doc.title = title; doc.titleSet = true; }
       else if (!doc.titleSet) doc.title = guessTitle(text.split('\n'), doc.title);
       doc.updated = Date.now(); putDoc(doc);

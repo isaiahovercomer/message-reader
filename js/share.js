@@ -1,3 +1,4 @@
+import { publicText } from './tabs.js';
 // 分享連結：從網址讀的信息用 ?url=；檔案或貼上的信息把整理好的文字壓縮進連結（?z=），別人打開就看到同樣的排版。
 // LINE 一則訊息上限 5000 字，所以連結太長（大約超過 4000 字元）時改請使用者傳檔案。
 export const MAX_LINK = 4000;
@@ -45,7 +46,10 @@ export async function api(method, path, body, key) {
 
 /** 把文件存到後端（第一次新增；之後有修改鑰匙就更新同一個連結）。回傳 doc.share＝{ id, key?, ver } */
 export async function publishDoc(doc) {
-  const body = { title: doc.title, mode: doc.mode, text: doc.text, source: doc.url || doc.source || '' };
+  // 設成「不分享」的頁籤：公開的 text 拿掉它們；全文 full 只有上傳者本人讀得到
+  const hidden = (doc.hiddenTabs || []).filter(Boolean);
+  const body = { title: doc.title, mode: doc.mode, text: publicText(doc.text, hidden), source: doc.url || doc.source || '',
+    ...(hidden.length ? { full: doc.text, hidden } : { full: null, hidden: [] }) };
   const sh = doc.share;
   if (sh && sh.id && sh.ver === doc.updated) return sh;                  // 沒改過：用原來的連結
   if (sh && sh.id && (sh.key || doc.owned)) {                           // 有鑰匙，或 LINE 登入的上傳者本人
@@ -55,7 +59,7 @@ export async function publishDoc(doc) {
   const d = await api('POST', '/api/docs', body);
   return { id: d.id, key: d.key, ver: doc.updated, remote: d.updated, mine: !!d.mine };
 }
-export const fetchShared = id => api('GET', '/api/docs/' + encodeURIComponent(id));
+export const fetchShared = (id, key) => api('GET', '/api/docs/' + encodeURIComponent(id), null, key || undefined);
 export const docLink = id => base() + '?s=' + id;
 
 /** 回傳 { url, share? } 或 { tooLong: true }。先用後端短連結；後端連不上才退回 ?url= 或 ?z= */
@@ -64,7 +68,7 @@ export async function shareLink(doc) {
   catch (e) { console.warn('後端分享失敗，改用備用連結', e); }
   if (doc.url) return { url: base() + '?url=' + encodeURIComponent(doc.url) };
   if (typeof CompressionStream === 'undefined') return { unsupported: true };
-  const url = base() + '?z=' + await packDoc(doc);
+  const url = base() + '?z=' + await packDoc({ ...doc, text: publicText(doc.text, doc.hiddenTabs) });
   return url.length > MAX_LINK ? { tooLong: true, length: url.length } : { url };
 }
 

@@ -5,6 +5,7 @@ import { settings } from './store.js';
 import { isVerseLine, splitVerseLines } from './verses.js';
 import { normalizeLine, isTermItem, isPoint } from './clean.js';
 import { normalizeOutlineLines } from './outline-auto.js';
+import { splitTabs, TAB_RE, detectTabs } from './tabs.js';
 
 const MSG_HEAD = /^(第[一二三四五六七八九十百]+[篇章講])[ 　:：、]*(.*)$/;
 const END_PUNCT = /[。！？；，、：」』）)…!?;,:]$/;
@@ -34,6 +35,15 @@ export function detectMode(lines) {
 
 /** 標題：篇題或第一個標題；沒有就用來源名稱 */
 export function guessTitle(lines, fallback = '') {
+  // 有頁籤的文件：抬頭的第一行，或第一個頁籤裏的第一個大標題（週訊的「台中市召會週訊 第2240期」）
+  if (lines.some(l => TAB_RE.test(l))) {
+    const fi = lines.findIndex(l => TAB_RE.test(l));
+    const top = lines.slice(0, fi).map(l => plain(l).trim()).find(Boolean);
+    if (top && [...top].length <= 40 && !/[。！？]$/.test(top)) return top;
+    const h2 = lines.slice(fi, fi + 40).find(l => /^## /.test(l));
+    if (h2) return plain(h2).trim();
+  }
+  lines = lines.filter(l => !TAB_RE.test(l) && !/^\|/.test(l));
   const head = lines.slice(0, 20);
   const book = head.find(l => /^## /.test(l));
   for (const raw of head) {
@@ -60,6 +70,37 @@ const isHeadingText = (t, next) => {
   return n >= 2 && n <= 26 && !END_PUNCT.test(t) && !/^[『「“(（]/.test(t) && !!next;
 };
 
+/** Markdown 表格行 → { head, rows } */
+export function parseTable(lines) {
+  const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  const body = lines.filter(l => !/^\|[\s\-:|]+\|$/.test(l.trim()));
+  const [head = [], ...rows] = body.map(cells);
+  return { head, rows };
+}
+const tableBlock = lines => { const t = parseTable(lines); return { k: 'table', head: t.head, rows: t.rows, src: lines.join('\n'), runs: [{ t: [t.head, ...t.rows].map(r => r.join('\t')).join('\n') }] }; };
+
+/**
+ * 整份文件 → blocks：有頁籤（@@ 行）時，每個頁籤各自判斷綱目或信息、各自排版；
+ * 每個 block 帶 tab（頁籤序號，抬頭是 -1），頁籤開頭有一個 tabmark。
+ */
+export function buildDocBlocks(lines, mode) {
+  // 書架上以前存的文件沒有頁籤行：顯示時也試著分頁籤（存的內容不變，編輯存檔後才寫進去）
+  if (!lines.some(l => TAB_RE.test(l))) {
+    const auto = detectTabs(lines.map(text => ({ text, indent: null, head: 0 })));
+    if (auto.length !== lines.length || auto.some(e => TAB_RE.test(e.text))) lines = auto.map(e => e.text);
+  }
+  const { head, tabs } = splitTabs(lines);
+  if (!tabs.length) return buildBlocks(lines, mode);
+  const out = [];
+  if (head.some(l => String(l).trim())) out.push(...buildBlocks(head, 'message').map(b => ({ ...b, tab: -1 })));
+  tabs.forEach((t, ti) => {
+    out.push({ k: 'tabmark', tab: ti, name: t.name, runs: [{ t: t.name }] });
+    const m = t.lines.some(l => String(l).trim()) ? detectMode(t.lines) : 'message';
+    for (const b of buildBlocks(t.lines, m)) out.push({ ...b, tab: ti, mode: m, ...(b.anchor ? { anchor: `T${ti + 1}-${b.anchor}` } : {}) });
+  });
+  return out;
+}
+
 /** lines → blocks。mode: 'outline' | 'message' */
 export function buildBlocks(lines, mode) {
   if (mode === 'outline') lines = normalizeOutlineLines(lines);   // 編號寫法統一（全形ａ、a這、a .、ii在…）
@@ -69,7 +110,9 @@ export function buildBlocks(lines, mode) {
   // 「第四十七篇　在我們實際生活裡常時的救恩」拆成篇序＋篇題；「## 」「### 」保留給標題
   let titled = false;
   // 書架上的舊資料也先過一次純文字清理（亂碼、怪空白）
-  for (const raw of lines.map(l => { const h = (l.match(/^#{2,3} /) || [''])[0]; return h + normalizeLine(l.slice(h.length)); }).flatMap(splitVerseLines)) {
+  for (const raw of lines.flatMap(l => (/^\|/.test(l) || TAB_RE.test(l) ? [l] : splitVerseLines((l.match(/^#{2,3} /) || [''])[0] + normalizeLine(l.slice((l.match(/^#{2,3} /) || [''])[0].length)))))) {
+    if (/^\|/.test(raw)) { const prev = src[src.length - 1]; if (prev && prev.k === 'table') prev.lines.push(raw); else src.push({ k: 'table', lines: [raw] }); continue; }
+    if (TAB_RE.test(raw)) { src.push({ k: 'tabmark', text: raw.match(TAB_RE)[1].trim() }); continue; }
     const head = raw.startsWith('### ') ? 'h3' : raw.startsWith('## ') ? 'h2' : '';
     const t = raw.replace(/^#{2,3} /, '').trim();      // 保留 **粗體**、==標示== 和「# 」抬頭
     const tp = stripMarks(t);                           // 判斷類型用的純文字
@@ -124,6 +167,8 @@ export function buildBlocks(lines, mode) {
       case 'doctitle': case 'subject': case 'msgno': case 'msgtitle':
         blocks.push({ k: r.k, runs: [{ t: r.text }] }); break;
       case 'reading': blocks.push({ k: 'reading', runs: [{ t: r.text, color: verse }] }); break;
+      case 'table': blocks.push(tableBlock(r.lines)); break;
+      case 'tabmark': blocks.push({ k: 'tabmark', name: r.text, runs: [{ t: r.text }] }); break;
       case 'heading': blocks.push({ k: 'sec', level: 0, label: '', anchor: 'O' + (++sec), runs: richRuns(r.text) }); break;
       case 'point':
         if (mode === 'outline') blocks.push({ k: 'point', level: r.level, label: r.label, anchor: r.level <= 2 ? 'O' + (++sec) : '', runs: richRuns(r.text) });
@@ -191,6 +236,8 @@ export function blocksToPlain(blocks) {
     else if (b.k === 'sec') s = (b.label ? b.label + '　' : '') + t;
     else if (b.k === 'p') s = '　　' + (b.label ? b.label + '　' : '') + t;
     else if (b.k === 'ptext') s = '　'.repeat(b.level + 1) + t;
+    else if (b.k === 'tabmark') s = '【' + t + '】';
+    else if (b.k === 'table') s = t;
     else if (b.k === 'verses') s = t.replace(/\[([^\[\]\n]{1,40})\]/g, '$1').split('\n').map(x => '　'.repeat((b.level || 0) + 1) + x).join('\n');
     out += prev === null ? s : (tight.has(b.k) && tight.has(prev) ? '\n' : '\n\n') + s;
     prev = b.k;

@@ -5,7 +5,18 @@ import { pointLabelGap } from './point-label.js';
 import { VERSE_COLOR } from './verse-color.js';
 
 /** conv: 每段文字顯示前的轉換（簡體、職事用字） */
-export function renderBlocks(blocks, { conv = t => t, baseUrl = '' } = {}) {
+const NUMCELL = /^-?[\d,]+(?:\.\d+)?%?$/;
+/** 表格：表頭可以點來排序（app.js 接手）；數字靠右 */
+export function renderTable(b, conv = t => t, attrs = '') {
+  const td = (c, tag) => `<${tag}${NUMCELL.test(c) ? ' class="num"' : ''}>${escapeHtml(conv(c))}</${tag}>`;
+  const total = r => /^(小計|合計|總計|總數)$/.test(r[1] || '') || /^(小計|合計|總計|總數)$/.test(r[0] || '');
+  const tots = b.rows.filter(total).length;
+  const opt = tots >= 2 ? `<label class="tbl-opt"><input type="checkbox" data-hidetot> 隱藏小計、合計（共 ${tots} 列）</label>` : '';
+  return `${attrs.includes('contenteditable') ? '' : opt}<div class="d-table-wrap"${attrs}><table class="d-table"><thead><tr>${b.head.map((h, i) => `<th scope="col" data-c="${i}" tabindex="0" aria-sort="none">${escapeHtml(conv(h))}</th>`).join('')}</tr></thead>`
+    + `<tbody>${b.rows.map(r => `<tr${total(r) ? ' class="tot"' : ''}>${b.head.map((_, i) => td(r[i] ?? '', 'td')).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+export function renderBlocks(blocks, { conv = t => t, baseUrl = '', editor = false } = {}) {
   const run = r => {
     let h = escapeHtml(conv(r.t));
     if (r.italic) h = `<i>${h}</i>`;
@@ -34,6 +45,10 @@ export function renderBlocks(blocks, { conv = t => t, baseUrl = '' } = {}) {
         return `<h3 class="d-sec d-pt l${lv} s${b.level || 0}"${d}${anc(b)}>${lab}<span class="pt-body">${inner}${link(b)}</span></h3>`;
       }
       case 'ptext': return `<p class="d-ptext l${b.level || 1}"${d}>${inner}</p>`;
+      case 'tabmark': return editor
+        ? `<div class="d-tabmark"${d}><span class="tm-lab" contenteditable="false">頁籤</span><span class="tm-name">${escapeHtml(b.name)}</span></div>`
+        : `<h2 class="d-tabhead"${d}>${escapeHtml(conv(b.name))}</h2>`;
+      case 'table': return renderTable(b, conv, `${d}${editor ? ` contenteditable="false" data-src="${escapeHtml(b.src || '')}"` : ''}`);
       case 'verses': return `<div class="d-verses l${b.level || 0}"${d}>${inner}</div>`;
       case 'p': {
         const lab = b.label ? escapeHtml(conv(b.label)) + pointLabelGap(b.label) : '';

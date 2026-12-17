@@ -60,7 +60,7 @@ export const isTermItem = t => /^[^，。；：:「『（(\s]{1,12}[：:](?!\d)/
 const endsIntro = t => /[：:]$/.test(t);
 export const isPoint = s => { const t = String(s || '').trim(); return ZH_L1_RE.test(t) || L2.test(t) || L3.test(t) || L4.test(t) || EN.test(t); };
 
-const PAGE_NO = /^(?:[-–—~～\s]*\d{1,4}[-–—~～\s]*|第\s*\d+\s*頁(?:\s*[／/共]\s*\d+\s*頁?)?|\d+\s*\/\s*\d+|page\s*\d+(?:\s*of\s*\d+)?)$/i;
+const PAGE_NO = /^(?:[-–—~～\s]*\d{1,4}[-–—~～\s]*|☞?\s*第\s*[一二三四五六七八九十百]+\s*頁|第\s*\d+\s*頁(?:\s*[／/共]\s*\d+\s*頁?)?|\d+\s*\/\s*\d+|page\s*\d+(?:\s*of\s*\d+)?)$/i;
 const sig = s => normalizeLine(s).replace(/\d+/g, '#');
 
 /** 去掉頁碼與每頁重複的頁首、頁尾 */
@@ -72,13 +72,14 @@ export function stripPageFurniture(pages) {
     const edge = new Set([...ls.slice(0, 2), ...ls.slice(-2)].map(l => sig(l.text)));
     for (const s of edge) count.set(s, (count.get(s) || 0) + 1);
   }
-  const minRepeat = Math.max(2, Math.ceil(n * 0.4));
+  const minRepeat = Math.max(3, Math.ceil(n * 0.5));
   return pages.map(p => {
     const ls = p.lines.filter(l => normalizeLine(l.text));
     const edgeIdx = new Set([0, 1, ls.length - 2, ls.length - 1]);
     return {
       ...p,
       lines: ls.filter((l, i) => {
+        if (l.kind) return true;                       // 表格、表格說明
         const t = normalizeLine(l.text);
         if (PAGE_NO.test(t)) return false;
         if (n >= 3 && edgeIdx.has(i) && (count.get(sig(t)) || 0) >= minRepeat && t.length < 60) return false;
@@ -98,29 +99,40 @@ const joinText = (a, b) => (/[A-Za-z0-9,.;:]$/.test(a) && /^[A-Za-z0-9(]/.test(b
  * pages: [{ lines: [{ text, x0, x1, h }] }]
  */
 export function joinGeometricLines(pages) {
-  const out = [], ind = [];
+  const out = [], ind = [], heads = [];
   let cur = null, curFull = false, curPoint = false, curInd = null;
-  const flush = () => { if (cur) { out.push(cur); ind.push(curInd); } cur = null; };
+  const flush = () => { if (cur) { out.push(cur); ind.push(curInd); heads.push(0); } cur = null; };
+  const alone = (text, head = 0) => { flush(); out.push(text); ind.push(null); heads.push(head); curFull = false; };
   for (const page of stripPageFurniture(pages)) {
-    const ls = page.lines.map(l => ({ ...l, text: normalizeLine(l.text) })).filter(l => l.text);
+    if (cur && /[。！？」』]$/.test(cur)) flush();       // 上一頁最後一句已經結束：下一頁第一行另起一段
+    const ls = page.lines.map(l => (l.kind === 'table' ? l : { ...l, text: normalizeLine(l.text).replace(/^(主後.{4,20}日)[ 　]*第[一二三四五六七八九十百]+頁$/, '$1') })).filter(l => l.text);
     if (!ls.length) continue;
     const ch = median(ls.map(l => l.h)) || 12;
     const body = ls.filter(l => l.text.length >= 8);
     const right = pct((body.length ? body : ls).map(l => l.x1), 0.85);
     const left = pct((body.length ? body : ls).map(l => l.x0), 0.1);
     ls.forEach((l, i) => { l.text = fixLabelGap(l, ls[i + 1], ch, left); });
+    // 旁邊有照片時整段文字比較窄：「滿行」以前後兩行的右緣為準
+    const plainIdx = ls.map((l, i) => (l.kind || l.head ? -1 : i)).filter(i => i >= 0);
+    const localRight = new Map(plainIdx.map((i, k) => [i, Math.max(...plainIdx.slice(Math.max(0, k - 2), k + 3).map(j => ls[j].x1))]));
     for (const l of ls) {
+      // 表格：每一行原樣；字級大的標題、表格下面的說明：自成一行，不跟上下文接
+      if (l.kind === 'table') { l.md.forEach(m => alone(m)); continue; }
+      if (l.kind === 'after') { alone(l.text); continue; }
+      if (l.head) { alone(l.text, l.head); continue; }
       const indent = l.x0 - left >= 1.5 * ch;
       const newBlock = !cur || !curFull || startsBlock(l.text) || (indent && !curPoint);
       if (newBlock) { flush(); cur = l.text; curPoint = isPoint(l.text) || !!detectLabel(l.text, { letter: 'z', roman: 'i' }); curInd = Math.round(((l.x0 - left) / ch) * 2) / 2; }
       else cur = joinText(cur, l.text);
-      curFull = l.x1 >= right - 1.3 * ch && l.text.length >= 6 && !endsIntro(l.text);
+      const lr = localRight.get(ls.indexOf(l)) ?? right;
+      curFull = l.x1 >= Math.min(right, Math.max(lr, right * 0.45)) - 1.3 * ch && l.text.length >= 6 && !endsIntro(l.text) && !/[。！？」』]$/.test(l.text) || l.x1 >= right - 1.3 * ch && l.text.length >= 6 && !endsIntro(l.text);
     }
     // 換頁：上一頁最後一行若是滿行，留著讓下一頁第一行接上
   }
   flush();
-  const res = out.map(fixDashes);
-  res.indents = ind;                   // 每一段開頭的縮排（字數），給綱目自動編號用
+  const res = out.map(t => (t.startsWith('|') ? t : fixDashes(t)));
+  res.indents = ind;
+  res.heads = heads;                   // 每一段的字級倍數（0＝內文），給分頁籤用                   // 每一段開頭的縮排（字數），給綱目自動編號用
   return res;
 }
 

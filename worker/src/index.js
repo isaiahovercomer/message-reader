@@ -1,6 +1,7 @@
 // message-reader-api：存放分享的信息文件，給每份文件一個短連結（?s=ID）。
 // 讀取公開；新增要從允許的網站送出；修改要帶建立時拿到的修改鑰匙（只存雜湊），
 // 或用 LINE 登入的上傳者本人（任何裝置都可以）。
+// 1.2.0：頁籤不分享（full／hidden 只給上傳者）。
 // 1.1.0：LINE 登入（LIFF ID token → 本服務的 60 天通行證）、文件記上傳者、「我的文件」清單、認領舊文件、刪除。
 const MAX_TEXT = 1_000_000;      // 一份文件最多約 100 萬字
 const MAX_TITLE = 200;
@@ -38,9 +39,13 @@ export function validDoc(d) {
   if (d.text.length > MAX_TEXT) return '文件太大';
   if (d.title != null && (typeof d.title !== 'string' || d.title.length > MAX_TITLE)) return '標題太長';
   if (d.mode != null && !['outline', 'message'].includes(d.mode)) return '排版類型不對';
+  if (d.full != null && (typeof d.full !== 'string' || d.full.length > MAX_TEXT)) return '文件太大';
+  if (d.hidden != null && (!Array.isArray(d.hidden) || d.hidden.length > 100 || d.hidden.some(x => typeof x !== 'string' || x.length > 60))) return '頁籤設定不對';
   return '';
 }
-const pick = d => ({ title: String(d.title || '').trim() || '未命名信息', mode: d.mode === 'outline' ? 'outline' : 'message', text: d.text, source: typeof d.source === 'string' ? d.source.slice(0, 500) : '' });
+// 1.2.0：頁籤「不分享」— text 是公開的內容（拿掉不分享的頁籤），full 是含全部頁籤的全文，只給上傳者本人
+const pick = d => ({ title: String(d.title || '').trim() || '未命名信息', mode: d.mode === 'outline' ? 'outline' : 'message', text: d.text, source: typeof d.source === 'string' ? d.source.slice(0, 500) : '',
+  ...(typeof d.full === 'string' && d.full && Array.isArray(d.hidden) && d.hidden.length ? { full: d.full, hidden: d.hidden } : {}) });
 
 async function rateOk(env, ip) {
   const key = `rl:${ip}:${Math.floor(Date.now() / 3600000)}`;
@@ -157,9 +162,13 @@ export default {
       if (m && !m[2] && req.method === 'GET') {
         const raw = await env.DOCS.get('doc:' + m[1]);
         if (!raw) return json({ error: '找不到這份文件' }, 404, h);
-        const { keyHash, ownerId, ...doc } = JSON.parse(raw);
+        const stored = JSON.parse(raw);
+        const { keyHash, ownerId, full, hidden, ...doc } = stored;
         const me = req.headers.get('Authorization') ? await sessionOf(req, env) : null;
-        return json({ id: m[1], ...doc, mine: !!(me && ownerId && me.sub === ownerId) }, 200, { ...h, 'Cache-Control': 'no-cache' });
+        const mine = !!(me && ownerId && me.sub === ownerId);
+        // 全文（含不分享的頁籤）只給上傳者本人：LINE 登入的本人，或帶修改鑰匙
+        const owner = mine || (req.headers.get('X-Edit-Key') ? await mayEdit(req, stored, null) : false);
+        return json({ id: m[1], ...doc, mine, ...(owner && full ? { full, hidden: hidden || [] } : {}) }, 200, { ...h, 'Cache-Control': owner ? 'no-store' : 'no-cache' });
       }
       if (m && !m[2] && req.method === 'PUT') {
         if (!h['Access-Control-Allow-Origin']) return deny();

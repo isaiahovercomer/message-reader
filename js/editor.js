@@ -1,7 +1,8 @@
 // 編輯模式：在排好版的頁面上直接改字、改斷行（Enter 分段、段首退格併到上一段），
 // 加上 Word 基本功能：復原／重做、粗體、螢光標示、清除格式、段落類型（大點／中點／小點／細點／一般文字／小標題）、重新編號、尋找取代、純文字模式。
 // 存回去仍是「一段一行」的純文字（粗體記成 **…**、標示記成 ==…==），排版規則照舊套用。
-import { buildBlocks, guessTitle } from './build.js';
+import { buildDocBlocks, guessTitle } from './build.js';
+import { shortName } from './tabs.js';
 import { renderBlocks } from './render.js';
 import { ZH_L1_RE } from './zh-cap-num.js';
 
@@ -95,6 +96,8 @@ export function serializeBlocks(root) {
   for (const el of root.children) {
     if (el.dataset.added) continue;                       // 自動附上的經文不存
     const k = el.dataset.k || 'text';
+    if (k === 'table') { out.push({ el, lines: (el.dataset.src || '').split('\n').filter(Boolean) }); continue; }
+    if (k === 'tabmark') { const n = (el.querySelector('.tm-name') || el).textContent.replace(/^頁籤/, '').trim(); out.push({ el, lines: n ? ['@@ ' + n] : [] }); continue; }
     const lab = el.querySelector(':scope > .lab');
     const body = inlineText(el);
     const parts = body.split('\n').map(tidy).filter(s => s.trim());
@@ -143,7 +146,7 @@ export function openEditor(doc, { onSave, toast = () => {} }) {
           <option value="">（選擇）</option>
           <option value="1">大點　壹</option><option value="2">中點　一</option>
           <option value="3">小點　1</option><option value="4">細點　a</option><option value="5">第五層　i</option>
-          <option value="0">一般文字</option><option value="h">小標題</option>
+          <option value="0">一般文字</option><option value="h">小標題</option><option value="t">頁籤（從這裏開始新的頁籤）</option>
         </select></label>
       <button type="button" data-x="renumber" title="全文重新編號">重新編號</button>
       <span class="ed-sep"></span>
@@ -171,8 +174,8 @@ export function openEditor(doc, { onSave, toast = () => {} }) {
   let plainMode = false;
 
   const draw = (lines, focusIndex = -1) => {
-    const blocks = buildBlocks(lines, doc.mode);
-    art.innerHTML = renderBlocks(blocks);
+    const blocks = buildDocBlocks(lines, doc.mode);
+    art.innerHTML = renderBlocks(blocks, { editor: true });
     art.dataset.mode = doc.mode;
     art.querySelectorAll('.anc').forEach(n => n.remove());
     savedRange = null;
@@ -201,7 +204,7 @@ export function openEditor(doc, { onSave, toast = () => {} }) {
 
   // Enter／退格自己處理：瀏覽器在綱目點（左右兩欄的排法）裏按 Enter 只會切開字，不會真的分成兩段
   const blockOf = node => { let n = node && node.nodeType === 3 ? node.parentNode : node; while (n && n.parentNode !== art) n = n.parentNode; return n; };
-  const contentOf = blk => { const bodies = blk.querySelectorAll(':scope > .pt-body'); return bodies.length ? bodies[bodies.length - 1] : blk; };
+  const contentOf = blk => { if (blk.dataset.k === 'tabmark') return blk.querySelector('.tm-name') || blk; const bodies = blk.querySelectorAll(':scope > .pt-body'); return bodies.length ? bodies[bodies.length - 1] : blk; };
   const contentStart = blk => blk.querySelector(':scope > .pt-body') || blk;
   const caretTo = (node, atEnd) => { const r = document.createRange(); r.selectNodeContents(node); r.collapse(!atEnd); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
   art.addEventListener('keydown', e => {
@@ -236,6 +239,7 @@ export function openEditor(doc, { onSave, toast = () => {} }) {
       if (before.toString().length) return;              // 不在段首：照平常刪字
       const prev = blk.previousElementSibling;
       if (!prev) return;
+      if (/^(table|tabmark)$/.test(prev.dataset.k || '') || /^(table|tabmark)$/.test(blk.dataset.k || '')) { e.preventDefault(); return; }   // 頁籤、表格不跟別段接
       e.preventDefault();
       snap();
       const into = contentOf(prev);
@@ -283,6 +287,7 @@ export function openEditor(doc, { onSave, toast = () => {} }) {
     if (target < 0 || target >= flat.length) { toast('這一段不能改類型'); return; }
     const raw = flat[target].replace(/^#{1,3} /, '');
     const text = stripLabel(raw);
+    if (val === 't') { flat.splice(target, 0, '@@ ' + shortName(text)); draw(flat, idx); snap(); toast('已加上頁籤；頁籤名稱可以直接改'); return; }
     if (val === 'h') flat[target] = '### ' + text;
     else if (val === '0') flat[target] = text;
     else { const lv = +val; flat[target] = withLabel(lv, nextNumber(flat, target, lv), text); }

@@ -259,3 +259,62 @@ html.editing-open, html.editing-open body { overflow: hidden; }
 .d-pt.l5 .lab, .d-pt.l6 .lab { min-width: 2.1em; font-family: "Times New Roman", serif; }
 .d-pt.l6 { padding-left: 5em; }
 .d-ptext.l6, .d-verses.l6 { padding-left: 7em; }
+
+/* ---- 頁籤（v0.11.0）：頁籤列在最上面，往下捲也看得到 ---- */
+.dochead { margin-bottom: 8px; }
+.dochead[hidden], .tabbar[hidden] { display: none; }
+.tabbar { position: sticky; top: var(--top-h, 52px); z-index: 15; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -4px 12px; padding: 8px 4px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.tabbar::-webkit-scrollbar { display: none; }
+.tabbar .tab { flex: 0 0 auto; scroll-snap-align: center; min-height: 40px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: 600 15px var(--ui); cursor: pointer; white-space: nowrap; }
+.tabbar .tab.on { background: var(--chrome); border-color: var(--chrome); color: var(--chrome-fg); }
+:root[data-theme="night"] .tabbar .tab.on { background: var(--accent); border-color: var(--accent); color: #15171C; }
+.tabbar .tab.hid { border-style: dashed; color: var(--muted); }
+.tabbar .tab.hid.on { color: var(--chrome-fg); }
+.tabbar .tab .lock { font-size: 12px; margin-right: 4px; }
+.tabbar .tab.all { color: var(--muted); }
+.tabbar .tab.manage { padding: 0 12px; color: var(--muted); }
+.tabbar .tab:focus-visible { outline: 3px solid var(--gold); outline-offset: 1px; }
+.tabtoc { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+.tabtoc button { border: 1px solid var(--line); background: var(--accent-soft); color: var(--fg); border-radius: 8px; padding: 6px 10px; font: 500 14px var(--ui); cursor: pointer; }
+.d-tabhead { font: 700 1.25em var(--ui); margin: 1.6em 0 .6em; padding-bottom: .3em; border-bottom: 2px solid var(--accent); color: var(--fg); }
+.d-tabhead:first-child { margin-top: 0; }
+/* 編輯畫面裏的頁籤行 */
+.d-tabmark { margin: 1.2em 0 .5em; padding: 6px 10px; border-radius: 10px; background: var(--accent-soft); border: 1px dashed var(--accent); font: 700 1.05em var(--ui); }
+.d-tabmark .tm-lab { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 99px; background: var(--accent); color: #fff; font-size: .8em; font-weight: 600; user-select: none; }
+/* 表格：可以點表頭排序；寬的表格左右捲 */
+.d-table-wrap { overflow-x: auto; margin: .6em 0 1em; border: 1px solid var(--line); border-radius: 10px; -webkit-overflow-scrolling: touch; max-height: 75vh; }
+.d-table { border-collapse: collapse; width: 100%; font: 15px/1.45 var(--ui); color: var(--fg); }
+.d-table th, .d-table td { padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
+.d-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.d-table thead th { position: sticky; top: 0; background: var(--bg2); cursor: pointer; user-select: none; z-index: 1; }
+.d-table thead th::after { content: ' ⇅'; color: var(--muted); font-size: .8em; }
+.d-table thead th[aria-sort="ascending"]::after { content: ' ▲'; color: var(--accent); }
+.d-table thead th[aria-sort="descending"]::after { content: ' ▼'; color: var(--accent); }
+.d-table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg2) 35%, transparent); }
+.d-table tr.tot td { font-weight: 700; background: var(--accent-soft) !important; }
+.d-table td:first-child, .d-table th:first-child { position: sticky; left: 0; background: var(--card); }
+.d-table thead th:first-child { background: var(--bg2); z-index: 2; }
+.editing .d-table-wrap { opacity: .85; }
+/* 頁籤設定 */
+.tabmgr-back { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .35); display: flex; align-items: flex-end; justify-content: center; }
+.tabmgr { width: min(520px, 100%); max-height: 85vh; overflow: auto; background: var(--card); color: var(--fg); border-radius: 16px 16px 0 0; padding: 18px 18px calc(18px + var(--safe-b)); box-shadow: 0 -4px 24px rgba(0, 0, 0, .2); }
+.tabmgr h3 { margin: 0 0 6px; font: 700 18px var(--ui); }
+.tm-list { display: grid; gap: 4px; margin: 10px 0; }
+.tm-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; font: 600 16px var(--ui); }
+.tm-row input { width: 20px; height: 20px; }
+.tm-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+@media (min-width: 700px) { .tabmgr-back { align-items: center; } .tabmgr { border-radius: 16px; } }
+@media print {
+  .tabbar, .tabtoc, .tabmgr-back { display: none !important; }
+  .d-tabhead { break-before: page; border-bottom: 1.5pt solid #000; color: #000; }
+  .d-tabhead:first-child { break-before: auto; }
+  .d-table-wrap { max-height: none; overflow: visible; border: 0; }
+  .d-table { font-size: 9pt; }
+  .d-table th, .d-table td { padding: 2px 5px; border: .5pt solid #999; position: static; }
+  .d-table thead th::after { content: none; }
+}
+
+.tbl-opt { display: inline-flex; align-items: center; gap: 6px; margin: .4em 0 0; font: 500 14px var(--ui); color: var(--muted); cursor: pointer; }
+.tbl-opt input { width: 18px; height: 18px; }
+.hide-tot tr.tot { display: none; }
+@media print { .tbl-opt { display: none; } }

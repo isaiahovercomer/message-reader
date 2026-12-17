@@ -1,4 +1,6 @@
-// 讀 Word（.docx）的文字：自己解 zip（瀏覽器內建 DecompressionStream），每段一行，Tab 換成全形空白
+import { storeImageBytes, imgLine } from './images.js';
+
+// 讀 Word（.docx）的文字（照片、圖片也取出來，放在原來的段落後面）：自己解 zip（瀏覽器內建 DecompressionStream），每段一行，Tab 換成全形空白
 async function inflate(bytes) {
   const ds = new DecompressionStream('deflate-raw');
   const out = new Blob([bytes]).stream().pipeThrough(ds);
@@ -35,10 +37,27 @@ async function unzipEntry(buf, want) {
 /** .docx → 純文字（每段一行）；numbered＝有用 Word 自動編號（壹、一… 不在文字裏） */
 export async function docxText(file) {
   if (typeof DecompressionStream === 'undefined') throw new Error('這個瀏覽器不能直接讀 Word 檔，請另存成 PDF 再上傳');
-  const xml = await unzipEntry(await file.arrayBuffer(), 'word/document.xml');
+  const buf = await file.arrayBuffer();
+  const xml = await unzipEntry(buf, 'word/document.xml');
   if (!xml) throw new Error('讀不到 Word 檔的內容');
   const doc = new DOMParser().parseFromString(new TextDecoder().decode(xml), 'application/xml');
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  // 圖片：document.xml.rels 把 r:embed 對到 word/media/…
+  const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const rels = new Map();
+  try {
+    const rx = await unzipEntry(buf, 'word/_rels/document.xml.rels');
+    if (rx) for (const r of new DOMParser().parseFromString(new TextDecoder().decode(rx), 'application/xml').getElementsByTagName('Relationship'))
+      if (/\/image$/.test(r.getAttribute('Type') || '')) rels.set(r.getAttribute('Id'), 'word/' + r.getAttribute('Target').replace(/^\.?\//, '').replace(/^word\//, ''));
+  } catch {}
+  const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff' };
+  const done = new Map();
+  const picture = async rid => {
+    if (done.has(rid)) return done.get(rid);
+    const path = rels.get(rid); let hash = null;
+    if (path) try { const b = await unzipEntry(buf, path); if (b) hash = await storeImageBytes(b, MIME[(path.split('.').pop() || '').toLowerCase()] || ''); } catch (e) { console.warn('Word 圖片讀不出來', e); }
+    done.set(rid, hash); return hash;
+  };
   const lines = [], indents = []; let numbered = 0;
   const num = (el, name) => { if (!el) return null; const v = el.getAttributeNS(W, name) ?? el.getAttribute('w:' + name); return v == null || v === '' ? null : +v; };
   for (const para of doc.getElementsByTagNameNS(W, 'p')) {
@@ -55,14 +74,18 @@ export async function docxText(file) {
       indent = Math.max(0, Math.round(indent * 2) / 2);
     }
     if (numPr && indent == null) { const lv = num(numPr.getElementsByTagNameNS(W, 'ilvl')[0], 'val'); indent = (lv || 0) * 2; }
-    let t = '';
+    let t = ''; const pics = [];
     const walk = node => {
       for (const c of node.childNodes) {
-        if (c.namespaceURI !== W) continue;
+        if (c.namespaceURI !== W && !(c.localName === 'AlternateContent' || c.localName === 'Choice')) continue;
         if (c.localName === 't') t += c.textContent;
         else if (c.localName === 'tab') t += '　';
         else if (c.localName === 'br' || c.localName === 'cr') t += '\n';
-        else if (c.localName === 'r' || c.localName === 'hyperlink' || c.localName === 'smartTag' || c.localName === 'ins' || c.localName === 'sdt' || c.localName === 'sdtContent' || c.localName === 'fldSimple') walk(c);
+        else if (c.localName === 'drawing' || c.localName === 'pict' || c.localName === 'object') {
+          const blips = [...c.getElementsByTagName('a:blip'), ...c.getElementsByTagName('v:imagedata')];
+          for (const bl of blips) { const id = bl.getAttributeNS(R, 'embed') || bl.getAttributeNS(R, 'id') || bl.getAttribute('r:embed') || bl.getAttribute('r:id'); if (id) pics.push(id); }
+        }
+        else if (c.localName === 'r' || c.localName === 'AlternateContent' || c.localName === 'Choice' || c.localName === 'hyperlink' || c.localName === 'smartTag' || c.localName === 'ins' || c.localName === 'sdt' || c.localName === 'sdtContent' || c.localName === 'fldSimple') walk(c);
       }
     };
     walk(para);
@@ -70,6 +93,7 @@ export async function docxText(file) {
     let extra = 0; for (const c of lead) extra += c === '　' ? 1 : 0.5;
     lines.push(t.replace(/[ \t]+$/, ''));
     indents.push(indent == null && !extra ? null : (indent || 0) + extra);
+    for (const id of [...new Set(pics)]) { const h = await picture(id); if (h) { lines.push(imgLine(h)); indents.push(null); } }
   }
   return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), numbered, lines, indents };
 }

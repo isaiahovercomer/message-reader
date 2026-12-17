@@ -1,4 +1,5 @@
 import { publicText } from './tabs.js';
+import { uploadImages } from './images.js';
 // 分享連結：從網址讀的信息用 ?url=；檔案或貼上的信息把整理好的文字壓縮進連結（?z=），別人打開就看到同樣的排版。
 // LINE 一則訊息上限 5000 字，所以連結太長（大約超過 4000 字元）時改請使用者傳檔案。
 export const MAX_LINK = 4000;
@@ -52,6 +53,7 @@ export async function publishDoc(doc) {
     ...(hidden.length ? { full: doc.text, hidden } : { full: null, hidden: [] }) };
   const sh = doc.share;
   if (sh && sh.id && sh.ver === doc.updated) return sh;                  // 沒改過：用原來的連結
+  await uploadImages(doc.text);                                         // 照片先傳上去，別人才看得到
   if (sh && sh.id && (sh.key || doc.owned)) {                           // 有鑰匙，或 LINE 登入的上傳者本人
     try { const d = await api('PUT', '/api/docs/' + sh.id, body, sh.key); return { ...sh, ver: doc.updated, remote: d.updated }; }
     catch (e) { if (e.status !== 404 && e.status !== 403) throw e; }    // 後端找不到或鑰匙不對：另開新連結

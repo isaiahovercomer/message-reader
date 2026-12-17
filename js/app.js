@@ -3,6 +3,7 @@ import { VERSION } from './version.js';
 import { readFile, readImages, readUrl, readPasted } from './sources.js';
 import { detectMode, guessTitle, buildBlocks, buildDocBlocks, blocksToPlain } from './build.js';
 import { detectTabs, splitTabs, isTabLine, tabNames } from './tabs.js';
+import { hydrateImages } from './images.js';
 import { ALL, tabFromHash, rememberTab, rememberedTab, tabBarHtml, tabTocHtml, sortTable, onSwipe } from './tab-ui.js';
 import { renderBlocks } from './render.js';
 import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
@@ -72,6 +73,15 @@ function download(name, text, type = 'text/plain;charset=utf-8') {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 const safeName = s => String(s || '信息').replace(/[\\/:*?"<>|#&'%]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || '信息';
+// 閱讀頁上方的小圖示（線條、跟着文字顏色）
+const svg = d => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const IC = {
+  edit: svg('<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>'),
+  copy: svg('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
+  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
+  line: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 3C6.5 3 2 6.6 2 11c0 3.9 3.5 7.2 8.3 7.9.3.1.8.2.9.5.1.3.1.7 0 1l-.1.9c0 .3-.2 1 .9.5s5.9-3.5 8.1-6C21.5 14.2 22 12.7 22 11c0-4.4-4.5-8-10-8z"/><text x="12" y="13.6" text-anchor="middle" font-size="5.2" font-weight="800" font-family="Arial, sans-serif" fill="#06C755">LINE</text></svg>',
+  save: svg('<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>'),
+};
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const showTitle = t => (prefs.wording ? ministryWording(String(t || '')).text : String(t || ''));
 const isMobile = () => /android|iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -360,6 +370,11 @@ async function openSharedId(id) {
 }
 
 /* ================= 閱讀頁 ================= */
+// 存檔選單：點別的地方就收起來
+document.addEventListener('click', e => {
+  const m = document.getElementById('savemenu');
+  if (m && !m.hidden && !e.target.closest('.tools')) { m.hidden = true; document.querySelector('[data-a="savemenu"]')?.setAttribute('aria-expanded', 'false'); }
+});
 let cleanupNav = () => {};
 let currentDocId = null;
 async function openDoc(id, { push = false, keepUrl = false } = {}) {
@@ -381,21 +396,23 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
   main.innerHTML = `
     <div class="reader-head">
       <a class="back" href="./">← 書架</a>
-      <span class="chip">${doc.mode === 'outline' ? '綱目' : '信息'}</span>
-      <span class="chip muted-chip">${esc(doc.kind || '')}${isReceived(doc) ? '・唯讀' : ''}</span>
-    </div>
-    <div class="actions" role="toolbar" aria-label="編輯、輸出與分享">
-      ${canEdit(doc) ? '<button type="button" data-a="edit" class="edit">✎ 編輯</button>' : ''}
-      <button type="button" data-a="copy">複製文字</button>
-      <button type="button" data-a="copylink">複製網址</button>
-      <button type="button" data-a="line" class="line">分享到 LINE</button>
-      <button type="button" data-a="txt">存 TXT</button>
-      <button type="button" data-a="docx">存 Word</button>
-      <button type="button" data-a="pdf">存 PDF</button>
-      <div class="docxmenu" id="docxmenu" hidden>
-        <span>Word 要用哪一種格式？</span>
-        <button type="button" data-a="docx-std">網站格式（三色）</button>
-        <button type="button" data-a="docx-lsm">信息綱目範例格式</button>
+      ${isReceived(doc) ? '<span class="chip muted-chip" title="別人分享的，只能閱讀">唯讀</span>' : ''}
+      <div class="actions tools" role="toolbar" aria-label="編輯、複製、分享與存檔">
+        ${canEdit(doc) ? `<button type="button" data-a="edit" class="ic edit" aria-label="編輯" title="編輯">${IC.edit}</button>` : ''}
+        <button type="button" data-a="copy" class="ic" aria-label="複製文字" title="複製文字">${IC.copy}</button>
+        <button type="button" data-a="copylink" class="ic" aria-label="複製網址" title="複製網址">${IC.link}</button>
+        <button type="button" data-a="line" class="ic line" aria-label="分享到 LINE" title="分享到 LINE">${IC.line}</button>
+        <button type="button" data-a="savemenu" class="ic" aria-label="存檔（TXT、Word、PDF）" title="存檔" aria-expanded="false" aria-controls="savemenu">${IC.save}</button>
+        <div class="savemenu" id="savemenu" hidden>
+          <button type="button" data-a="txt">存 TXT</button>
+          <button type="button" data-a="docx">存 Word</button>
+          <button type="button" data-a="pdf">存 PDF</button>
+          <div class="docxmenu" id="docxmenu" hidden>
+            <span>Word 要用哪一種格式？</span>
+            <button type="button" data-a="docx-std">網站格式（三色）</button>
+            <button type="button" data-a="docx-lsm">信息綱目範例格式</button>
+          </div>
+        </div>
       </div>
     </div>
     <p class="hint versenote" id="versenote" hidden></p>
@@ -491,6 +508,7 @@ function drawBlocks(doc, blocks) {
     delete art.dataset.tab;
   }
   art.dataset.mode = mode;
+  hydrateImages(art); if (head) hydrateImages(head);
   art.querySelectorAll('.anc').forEach(b => b.addEventListener('click', async e => {
     e.stopPropagation();
     const link = location.href.split('#')[0] + '#' + b.dataset.anchor;
@@ -529,6 +547,12 @@ function wireTabs(doc) {
   });
   art.addEventListener('click', e => {
     const th = e.target.closest('th[data-c]'); if (th) { sortTable(th); return; }
+    if (e.target.matches('.d-fig img') && e.target.src) {                // 點照片：放大看
+      const z = document.createElement('div'); z.className = 'imgzoom'; z.setAttribute('role', 'dialog'); z.setAttribute('aria-label', '放大的圖片');
+      z.innerHTML = `<img src="${e.target.src}" alt="${esc(e.target.alt)}">${e.target.closest('figure').querySelector('figcaption') ? `<p>${esc(e.target.alt)}</p>` : ''}`;
+      z.addEventListener('click', () => z.remove()); document.addEventListener('keydown', function k(ev) { if (ev.key === 'Escape') { z.remove(); document.removeEventListener('keydown', k); } });
+      document.body.append(z); return;
+    }
     const g = e.target.closest('[data-goto]');
     if (g) { const t = document.getElementById(g.dataset.goto); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   });
@@ -629,6 +653,7 @@ function mountToolbar(doc) {
   syncSeg();
   const openSheet = on => { sheet.hidden = !on; bar.querySelector('[data-a="more"]').setAttribute('aria-expanded', String(on)); };
   const act = async a => {
+    if (a !== 'savemenu' && a !== 'docx') { const m = $('#savemenu'); if (m && !m.hidden) { m.hidden = true; $('[data-a="savemenu"]')?.setAttribute('aria-expanded', 'false'); } }
     const keepTop = () => { const el = [...document.querySelectorAll('#article > *')].find(n => n.getBoundingClientRect().bottom > 60); return () => el && el.scrollIntoView({ block: 'start' }); };
     switch (a) {
       case 'minus': case 'plus': {
@@ -684,6 +709,11 @@ function mountToolbar(doc) {
         }
         if (a === 'share') { try { await navigator.share({ text }); } catch {} break; }
         toast((await copyText(text)) ? '已複製：標題、空一行、網址' : '複製失敗');
+        break;
+      }
+      case 'savemenu': {
+        const m = $('#savemenu'), btn = $('[data-a="savemenu"]');
+        if (m) { m.hidden = !m.hidden; if (btn) btn.setAttribute('aria-expanded', String(!m.hidden)); if (m.hidden) { const d = $('#docxmenu'); if (d) d.hidden = true; } }
         break;
       }
       case 'docx': {

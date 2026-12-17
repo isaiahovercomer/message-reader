@@ -45,6 +45,21 @@ function docxRFonts(east, { kind = 'body' } = {}) {
   return { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: name || '新細明體', cs: 'Times New Roman' };
 }
 
+/** 圖片 block → docx 段落（圖＋說明）；讀不到圖就只留說明 */
+async function docxImage(D, b, { maxW = 420 } = {}) {
+  const { imageBytes } = await import('./images.js');
+  const bytes = await imageBytes(b.hash);
+  const out = [];
+  if (bytes) {
+    let w = maxW, h = Math.round(maxW * 0.66);
+    try { const bm = await createImageBitmap(new Blob([bytes])); const k = Math.min(1, maxW / bm.width); w = Math.round(bm.width * k); h = Math.round(bm.height * k); bm.close && bm.close(); } catch {}
+    const jpeg = bytes[0] === 0xFF && bytes[1] === 0xD8;
+    out.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: 120, after: 60 }, children: [new D.ImageRun({ data: bytes, type: jpeg ? 'jpg' : 'png', transformation: { width: w, height: h } })] }));
+  }
+  if (b.alt || !bytes) out.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: [new D.TextRun({ text: b.alt || '［圖片］', size: 20, color: '67645F' })] }));
+  return out;
+}
+
 /** 表格 block → docx Table（表頭粗體、數字靠右） */
 function docxTable(D, b, { font, size = 20 } = {}) {
   const cell = (t, head) => new D.TableCell({
@@ -84,6 +99,7 @@ export async function buildDocx(blocks, { name = '' } = {}) {
         paras.push(new D.Paragraph({ pageBreakBefore: tabNo++ > 0, heading: D.HeadingLevel.HEADING_1, spacing: { after: 160 }, children: [new D.TextRun({ text: b.name, bold: true, size: 32, font: font('微軟正黑體'), color: '2F3343' })] }));
         break;
       case 'table': paras.push(docxTable(D, b, { font: font(FONT_BODY) })); paras.push(new D.Paragraph({ children: [] })); break;
+      case 'img': paras.push(...(await docxImage(D, b))); break;
       case 'doctitle': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 120 }, children: runs(b, { font: '微軟正黑體', size: 28, bold: true }) })); break;
       case 'subject': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(b, { font: FONT_TITLE, kind: 'kai', size: 36 }) })); break;
       case 'msgno': paras.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: runs(b, { font: FONT_TITLE, kind: 'kai', size: 31 }) })); break;
@@ -180,6 +196,7 @@ export async function buildDocxLsm(blocks, { name = '' } = {}) {
     const lv = Math.min(b.level || 0, 7);
     if (b.k === 'tabmark') { for (const k in count) count[k] = 0; paras.push(new D.Paragraph({ style: '01', pageBreakBefore: tabNo++ > 0, children: [new D.TextRun({ text: b.name })] })); continue; }
     if (b.k === 'table') { paras.push(docxTable(D, b)); paras.push(new D.Paragraph({ children: [] })); continue; }
+    if (b.k === 'img') { paras.push(...(await docxImage(D, b))); continue; }
     if (b.k !== 'verses' && /^(參考書目|參考書報|參讀|Reference)/.test(plainOf(b))) { paras.push(new D.Paragraph({ style: '13', children: runs(b) })); continue; }
     switch (b.k) {
       case 'doctitle': case 'subject': paras.push(new D.Paragraph({ style: '01', children: runs(b) })); break;

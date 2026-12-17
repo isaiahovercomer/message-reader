@@ -54,7 +54,7 @@ export function detectLabel(line, prev = {}) {
   return null;
 }
 
-const SPECIAL = /^(@@ |\||#{1,3} |讀經|總題|第[一二三四五六七八九十百]+[篇章講]|Scripture Reading|GENERAL SUBJECT|參考書目|詩歌|附註|註[:：])/;
+const SPECIAL = /^(@@ |\||!\[|#{1,3} |讀經|總題|第[一二三四五六七八九十百]+[篇章講]|Scripture Reading|GENERAL SUBJECT|參考書目|詩歌|附註|註[:：])/;
 const VERSE = /^(?:參)?[㐀-鿿]{1,2}\d{1,3}[:：]\d/;
 
 /**
@@ -74,7 +74,7 @@ export function autoOutline(entries) {
     if (!text) continue;
     // 頁籤行：每個頁籤重新數編號；表格行原樣
     if (/^@@ /.test(text)) { out.push(text); lv.push(0); stack.length = 0; reset(0); prev.letter = prev.roman = null; continue; }
-    if (/^\|/.test(text)) { out.push(text); lv.push(0); continue; }
+    if (/^\||^!\[/.test(text)) { out.push(text); lv.push(0); continue; }
     const d = SPECIAL.test(text) || VERSE.test(text) ? null : detectLabel(text, prev);
     if (d) {
       const n = d.n || (count[d.level] || 0) + 1;

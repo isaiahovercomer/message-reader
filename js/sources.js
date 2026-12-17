@@ -3,6 +3,7 @@ import { docxText } from './docx-read.js';
 import { joinGeometricLines, textToLines, markdownToLines, htmlToLines, normalizeLine } from './clean.js';
 import { ocrImage, ocrLoaded } from './ocr.js';
 import { pageTables } from './pdf-table.js';
+import { pdfImageBoxes, cropPdfImages, imgLine } from './images.js';
 
 let pdfLoading;
 function pdfLib() {
@@ -57,12 +58,28 @@ function pdfPageLines(content, viewport) {
 /**
  * 一頁 PDF → 行：數字表格換成 Markdown 表格行；字比內文大的短行標上 head（字級倍數），之後拿來分頁籤。
  */
-function pdfPage(content, viewport) {
-  const lines = pdfPageLines(content, viewport);
-  const items = content.items.filter(it => it.str && it.str.trim()).map(it => {
+function pdfPage(content, viewport, imgs = []) {
+  const all = content.items.filter(it => it.str && it.str.trim()).map(it => {
     const t = it.transform; const h = Math.hypot(t[2], t[3]) || it.height || 10;
-    return { s: it.str, x: t[4], y: viewport.height - t[5], h, w: it.width || h * it.str.length };
+    return { s: it.str, x: t[4], y: viewport.height - t[5], h, w: it.width || h * it.str.length, it };
   });
+  // 圖片：圖裏的小字（圖表上的標籤）拿掉；圖下方緊貼、在圖的寬度內的短字＝圖片說明
+  const hb = new Map(); all.forEach(i => hb.set(Math.round(i.h), (hb.get(Math.round(i.h)) || 0) + i.s.length));
+  const bodyH = [...hb.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 12;
+  const used = new Set(), pics = [];
+  for (const b of imgs) {
+    const inside = all.filter(i => i.x >= b.x0 - 2 && i.x + i.w <= b.x1 + 2 && i.y - i.h * 0.8 >= b.y0 - 2 && i.y <= b.y1 + 2);
+    if (inside.reduce((n, i) => n + i.s.length, 0) > 80) continue;          // 字很多：是底圖，不是照片
+    inside.forEach(i => used.add(i));
+    const cap = all.filter(i => !used.has(i) && i.x >= b.x0 - 8 && i.x + i.w <= b.x1 + 8 && i.y > b.y1 && i.y - i.h <= b.y1 + bodyH * 2.2 && i.h <= bodyH * 1.15)
+      .sort((p, q) => p.y - q.y || p.x - q.x);
+    const capText = cap.map(i => i.s).join('').replace(/\s+/g, ' ').trim();
+    if (capText.length > 70) cap.length = 0;
+    cap.forEach(i => used.add(i));
+    pics.push({ ...b, cap: capText.length <= 70 ? capText : '' });
+  }
+  const lines = pdfPageLines({ items: all.filter(i => !used.has(i)).map(i => i.it) }, viewport);
+  const items = all.filter(i => !used.has(i)).map(({ it, ...rest }) => rest);
   let tables = [];
   try { tables = pageTables(items); } catch (e) { console.warn('表格辨識失敗', e); }
   // 內文字級：字數最多的字級
@@ -76,6 +93,7 @@ function pdfPage(content, viewport) {
     const ratio = l.h / body;
     out.push(ratio >= 1.25 && plain.length <= 30 ? { ...l, head: Math.round(ratio * 100) / 100 } : l);
   }
+  for (const p of pics) out.push({ text: '｜圖｜', kind: 'image', md: imgLine(p.hash, p.cap), x0: p.x0, x1: p.x1, h: body, y: p.y1 });
   for (const t of tables) {
     out.push({ text: '｜表格｜', kind: 'table', md: t.lines, x0: 0, x1: viewport.width, h: body, y: t.y0 });
     t.after.forEach((a, i) => out.push({ text: a, x0: 0, x1: 0, h: body, y: t.y1 + 0.01 * (i + 1), kind: 'after' }));
@@ -94,7 +112,10 @@ async function readPdf(file, progress) {
     progress((i - 1) / pdf.numPages, `讀取第 ${i}／${pdf.numPages} 頁`);
     const page = await pdf.getPage(i);
     const viewport = page.getViewport({ scale: 1 });
-    const lines = pdfPage(await page.getTextContent(), viewport);
+    let imgs = [];
+    try { imgs = await cropPdfImages(page, await pdfImageBoxes(page, viewport, pdfjs.OPS)); }
+    catch (e) { console.warn('圖片切不出來', e); }
+    const lines = pdfPage(await page.getTextContent(), viewport, imgs);
     const chars = lines.reduce((n, l) => n + l.text.replace(/\s/g, '').length, 0);
     if (chars >= 24) { pages.push({ lines }); continue; }
     // 掃描頁：畫成圖再 OCR

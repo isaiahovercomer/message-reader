@@ -99,13 +99,16 @@ const joinText = (a, b) => (/[A-Za-z0-9,.;:]$/.test(a) && /^[A-Za-z0-9(]/.test(b
  * pages: [{ lines: [{ text, x0, x1, h }] }]
  */
 export function joinGeometricLines(pages) {
-  const out = [], ind = [], heads = [];
+  const out = [], ind = [], heads = [], pend = [];
   let cur = null, curFull = false, curPoint = false, curInd = null;
-  const flush = () => { if (cur) { out.push(cur); ind.push(curInd); heads.push(0); } cur = null; };
+  const flush = () => {
+    if (cur) { out.push(cur); ind.push(curInd); heads.push(0); } cur = null;
+    for (const m of pend.splice(0)) { out.push(m); ind.push(null); heads.push(0); }   // 段落中間的圖：放在這一段後面
+  };
   const alone = (text, head = 0) => { flush(); out.push(text); ind.push(null); heads.push(head); curFull = false; };
   for (const page of stripPageFurniture(pages)) {
     if (cur && /[。！？」』]$/.test(cur)) flush();       // 上一頁最後一句已經結束：下一頁第一行另起一段
-    const ls = page.lines.map(l => (l.kind === 'table' ? l : { ...l, text: normalizeLine(l.text).replace(/^(主後.{4,20}日)[ 　]*第[一二三四五六七八九十百]+頁$/, '$1') })).filter(l => l.text);
+    const ls = page.lines.map(l => (l.kind === 'table' || l.kind === 'image' ? l : { ...l, text: normalizeLine(l.text).replace(/^(主後.{4,20}日)[ 　]*第[一二三四五六七八九十百]+頁$/, '$1') })).filter(l => l.text);
     if (!ls.length) continue;
     const ch = median(ls.map(l => l.h)) || 12;
     const body = ls.filter(l => l.text.length >= 8);
@@ -119,9 +122,12 @@ export function joinGeometricLines(pages) {
       // 表格：每一行原樣；字級大的標題、表格下面的說明：自成一行，不跟上下文接
       if (l.kind === 'table') { l.md.forEach(m => alone(m)); continue; }
       if (l.kind === 'after') { alone(l.text); continue; }
+      if (l.kind === 'image') { if (cur && !/[。！？」』：:]$/.test(cur)) pend.push(l.md); else alone(l.md); continue; }
       if (l.head) { alone(l.text, l.head); continue; }
       const indent = l.x0 - left >= 1.5 * ch;
-      const newBlock = !cur || !curFull || startsBlock(l.text) || (indent && !curPoint);
+      // 圖片擋在段落中間（圖旁邊的字比較短）：上一行沒有句號、這一行也不像新段落，就接回去
+      const acrossImg = pend.length && cur && !/[。！？」』：:]$/.test(cur) && !startsBlock(l.text) && !indent;
+      const newBlock = !cur || (!curFull && !acrossImg) || startsBlock(l.text) || (indent && !curPoint);
       if (newBlock) { flush(); cur = l.text; curPoint = isPoint(l.text) || !!detectLabel(l.text, { letter: 'z', roman: 'i' }); curInd = Math.round(((l.x0 - left) / ch) * 2) / 2; }
       else cur = joinText(cur, l.text);
       const lr = localRight.get(ls.indexOf(l)) ?? right;
@@ -130,7 +136,7 @@ export function joinGeometricLines(pages) {
     // 換頁：上一頁最後一行若是滿行，留著讓下一頁第一行接上
   }
   flush();
-  const res = out.map(t => (t.startsWith('|') ? t : fixDashes(t)));
+  const res = out.map(t => (t.startsWith('|') || t.startsWith('![') ? t : fixDashes(t)));
   res.indents = ind;
   res.heads = heads;                   // 每一段的字級倍數（0＝內文），給分頁籤用                   // 每一段開頭的縮排（字數），給綱目自動編號用
   return res;

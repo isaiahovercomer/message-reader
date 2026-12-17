@@ -48,6 +48,7 @@ export function renderBlocks(blocks, { conv = t => t, baseUrl = '', editor = fal
       case 'tabmark': return editor
         ? `<div class="d-tabmark"${d}><span class="tm-lab" contenteditable="false">頁籤</span><span class="tm-name">${escapeHtml(b.name)}</span></div>`
         : `<h2 class="d-tabhead"${d}>${escapeHtml(conv(b.name))}</h2>`;
+      case 'img': return `<figure class="d-fig${b.level ? ' l' + b.level : ''}"${d}${editor ? ` contenteditable="false" data-src="${escapeHtml(b.src || '')}"` : ''}><img data-img="${b.hash}" alt="${escapeHtml(conv(b.alt || '文件裏的圖片'))}" loading="lazy" decoding="async">${b.alt ? `<figcaption>${escapeHtml(conv(b.alt))}</figcaption>` : ''}</figure>`;
       case 'table': return renderTable(b, conv, `${d}${editor ? ` contenteditable="false" data-src="${escapeHtml(b.src || '')}"` : ''}`);
       case 'verses': return `<div class="d-verses l${b.level || 0}"${d}>${inner}</div>`;
       case 'p': {

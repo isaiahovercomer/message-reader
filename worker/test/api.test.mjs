@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker, { validDoc } from '../src/index.js';
 
-const kv = () => { const m = new Map(); return { get: async k => (m.has(k) ? m.get(k) : null), put: async (k, v) => { m.set(k, v); }, _m: m }; };
+const kv = () => { const m = new Map(), meta = new Map(); return { get: async k => (m.has(k) ? m.get(k) : null), put: async (k, v, o) => { m.set(k, v); if (o && o.metadata) meta.set(k, o.metadata); }, getWithMetadata: async k => ({ value: m.has(k) ? m.get(k) : null, metadata: meta.get(k) || null }), _m: m }; };
 const env = () => ({ DOCS: kv(), VERSION: 't', ALLOWED_ORIGINS: 'https://message-reader.pages.dev,https://isaiahovercomer.github.io', APP_URL: 'https://message-reader.pages.dev/' });
 const req = (method, path, { body, origin = 'https://message-reader.pages.dev', key } = {}) => new Request('https://api.test' + path, {
   method, headers: { Origin: origin, 'Content-Type': 'application/json', ...(key ? { 'X-Edit-Key': key } : {}) }, body: body ? JSON.stringify(body) : undefined,
@@ -104,4 +104,20 @@ test('不分享的頁籤：公開內容沒有，全文只給帶鑰匙的上傳�
   const again = await (await worker.fetch(req('GET', '/api/docs/' + id, { key }), e)).json();
   assert.equal(again.full, undefined); assert.equal(again.text, full);
   assert.equal(validDoc({ text: 'x', hidden: [1] }), '頁籤設定不對');
+});
+
+test('照片：照內容雜湊命名、讀取公開', async () => {
+  const e = env();
+  const bytes = new Uint8Array([255, 216, 255, 224, 1, 2, 3, 4]);
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 40);
+  const put = (h, body, type = 'image/jpeg', origin = 'https://message-reader.pages.dev') => worker.fetch(new Request('https://api.test/api/images/' + h, { method: 'PUT', headers: { Origin: origin, 'Content-Type': type }, body }), e);
+  assert.equal((await put(hash, bytes, 'text/plain')).status, 400);
+  assert.equal((await put('0'.repeat(40), bytes)).status, 400);
+  assert.equal((await put(hash, bytes, 'image/jpeg', 'https://evil.example')).status, 403);
+  assert.equal((await put(hash, bytes)).status, 201);
+  assert.equal((await put(hash, bytes)).status, 200);
+  const g = await worker.fetch(new Request('https://api.test/i/' + hash), e);
+  assert.equal(g.status, 200); assert.equal(g.headers.get('Content-Type'), 'image/jpeg');
+  assert.deepEqual(new Uint8Array(await g.arrayBuffer()), bytes);
+  assert.equal((await worker.fetch(new Request('https://api.test/i/' + 'a'.repeat(40)), e)).status, 404);
 });

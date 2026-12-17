@@ -3,6 +3,7 @@
 // 存回去仍是「一段一行」的純文字（粗體記成 **…**、標示記成 ==…==），排版規則照舊套用。
 import { buildDocBlocks, guessTitle } from './build.js';
 import { shortName } from './tabs.js';
+import { hydrateImages } from './images.js';
 import { renderBlocks } from './render.js';
 import { ZH_L1_RE } from './zh-cap-num.js';
 
@@ -96,7 +97,7 @@ export function serializeBlocks(root) {
   for (const el of root.children) {
     if (el.dataset.added) continue;                       // 自動附上的經文不存
     const k = el.dataset.k || 'text';
-    if (k === 'table') { out.push({ el, lines: (el.dataset.src || '').split('\n').filter(Boolean) }); continue; }
+    if (k === 'table' || k === 'img') { out.push({ el, lines: (el.dataset.src || '').split('\n').filter(Boolean) }); continue; }
     if (k === 'tabmark') { const n = (el.querySelector('.tm-name') || el).textContent.replace(/^頁籤/, '').trim(); out.push({ el, lines: n ? ['@@ ' + n] : [] }); continue; }
     const lab = el.querySelector(':scope > .lab');
     const body = inlineText(el);
@@ -176,6 +177,7 @@ export function openEditor(doc, { onSave, toast = () => {} }) {
   const draw = (lines, focusIndex = -1) => {
     const blocks = buildDocBlocks(lines, doc.mode);
     art.innerHTML = renderBlocks(blocks, { editor: true });
+    hydrateImages(art);
     art.dataset.mode = doc.mode;
     art.querySelectorAll('.anc').forEach(n => n.remove());
     savedRange = null;
@@ -239,7 +241,7 @@ export function openEditor(doc, { onSave, toast = () => {} }) {
       if (before.toString().length) return;              // 不在段首：照平常刪字
       const prev = blk.previousElementSibling;
       if (!prev) return;
-      if (/^(table|tabmark)$/.test(prev.dataset.k || '') || /^(table|tabmark)$/.test(blk.dataset.k || '')) { e.preventDefault(); return; }   // 頁籤、表格不跟別段接
+      if (/^(table|tabmark|img)$/.test(prev.dataset.k || '') || /^(table|tabmark|img)$/.test(blk.dataset.k || '')) { e.preventDefault(); return; }   // 頁籤、表格不跟別段接
       e.preventDefault();
       snap();
       const into = contentOf(prev);

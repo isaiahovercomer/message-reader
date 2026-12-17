@@ -6,6 +6,7 @@ import { isVerseLine, splitVerseLines } from './verses.js';
 import { normalizeLine, isTermItem, isPoint } from './clean.js';
 import { normalizeOutlineLines } from './outline-auto.js';
 import { splitTabs, TAB_RE, detectTabs } from './tabs.js';
+import { IMG_RE } from './images.js';
 
 const MSG_HEAD = /^(第[一二三四五六七八九十百]+[篇章講])[ 　:：、]*(.*)$/;
 const END_PUNCT = /[。！？；，、：」』）)…!?;,:]$/;
@@ -43,7 +44,7 @@ export function guessTitle(lines, fallback = '') {
     const h2 = lines.slice(fi, fi + 40).find(l => /^## /.test(l));
     if (h2) return plain(h2).trim();
   }
-  lines = lines.filter(l => !TAB_RE.test(l) && !/^\|/.test(l));
+  lines = lines.filter(l => !TAB_RE.test(l) && !/^\|/.test(l) && !IMG_RE.test(String(l).trim()));
   const head = lines.slice(0, 20);
   const book = head.find(l => /^## /.test(l));
   for (const raw of head) {
@@ -110,9 +111,10 @@ export function buildBlocks(lines, mode) {
   // 「第四十七篇　在我們實際生活裡常時的救恩」拆成篇序＋篇題；「## 」「### 」保留給標題
   let titled = false;
   // 書架上的舊資料也先過一次純文字清理（亂碼、怪空白）
-  for (const raw of lines.flatMap(l => (/^\|/.test(l) || TAB_RE.test(l) ? [l] : splitVerseLines((l.match(/^#{2,3} /) || [''])[0] + normalizeLine(l.slice((l.match(/^#{2,3} /) || [''])[0].length)))))) {
+  for (const raw of lines.flatMap(l => (/^\|/.test(l) || TAB_RE.test(l) || IMG_RE.test(String(l).trim()) ? [String(l).trim()] : splitVerseLines((l.match(/^#{2,3} /) || [''])[0] + normalizeLine(l.slice((l.match(/^#{2,3} /) || [''])[0].length)))))) {
     if (/^\|/.test(raw)) { const prev = src[src.length - 1]; if (prev && prev.k === 'table') prev.lines.push(raw); else src.push({ k: 'table', lines: [raw] }); continue; }
     if (TAB_RE.test(raw)) { src.push({ k: 'tabmark', text: raw.match(TAB_RE)[1].trim() }); continue; }
+    if (IMG_RE.test(raw)) { const m = raw.match(IMG_RE); src.push({ k: 'img', alt: m[1], hash: m[2], src: raw }); continue; }
     const head = raw.startsWith('### ') ? 'h3' : raw.startsWith('## ') ? 'h2' : '';
     const t = raw.replace(/^#{2,3} /, '').trim();      // 保留 **粗體**、==標示== 和「# 」抬頭
     const tp = stripMarks(t);                           // 判斷類型用的純文字
@@ -168,6 +170,7 @@ export function buildBlocks(lines, mode) {
         blocks.push({ k: r.k, runs: [{ t: r.text }] }); break;
       case 'reading': blocks.push({ k: 'reading', runs: [{ t: r.text, color: verse }] }); break;
       case 'table': blocks.push(tableBlock(r.lines)); break;
+      case 'img': blocks.push({ k: 'img', hash: r.hash, alt: r.alt, src: r.src, level: mode === 'outline' ? lastLevel : 0, runs: [{ t: r.alt }] }); break;
       case 'tabmark': blocks.push({ k: 'tabmark', name: r.text, runs: [{ t: r.text }] }); break;
       case 'heading': blocks.push({ k: 'sec', level: 0, label: '', anchor: 'O' + (++sec), runs: richRuns(r.text) }); break;
       case 'point':
@@ -238,6 +241,7 @@ export function blocksToPlain(blocks) {
     else if (b.k === 'ptext') s = '　'.repeat(b.level + 1) + t;
     else if (b.k === 'tabmark') s = '【' + t + '】';
     else if (b.k === 'table') s = t;
+    else if (b.k === 'img') s = '［圖' + (t ? '：' + t : '') + '］';
     else if (b.k === 'verses') s = t.replace(/\[([^\[\]\n]{1,40})\]/g, '$1').split('\n').map(x => '　'.repeat((b.level || 0) + 1) + x).join('\n');
     out += prev === null ? s : (tight.has(b.k) && tight.has(prev) ? '\n' : '\n\n') + s;
     prev = b.k;

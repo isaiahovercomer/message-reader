@@ -1,6 +1,7 @@
 // message-reader-api：存放分享的信息文件，給每份文件一個短連結（?s=ID）。
 // 讀取公開；新增要從允許的網站送出；修改要帶建立時拿到的修改鑰匙（只存雜湊），
 // 或用 LINE 登入的上傳者本人（任何裝置都可以）。
+// 1.3.0：文件裏的照片（PUT /api/images/雜湊、GET /i/雜湊，照內容的 SHA-256 命名）。
 // 1.2.0：頁籤不分享（full／hidden 只給上傳者）。
 // 1.1.0：LINE 登入（LIFF ID token → 本服務的 60 天通行證）、文件記上傳者、「我的文件」清單、認領舊文件、刪除。
 const MAX_TEXT = 1_000_000;      // 一份文件最多約 100 萬字
@@ -9,6 +10,8 @@ const RATE_PER_HOUR = 60;        // 每個 IP 每小時最多新增 60 份
 const ID_LEN = 10;
 const SESSION_DAYS = 60;
 const MAX_OWNED = 1000;
+const MAX_IMAGE = 3_000_000;     // 一張圖最多 3MB
+const IMG_PER_HOUR = 300;        // 每個 IP 每小時最多上傳 300 張
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers },
@@ -17,6 +20,10 @@ const ALPHA = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export function randomId(n = ID_LEN) {
   const b = crypto.getRandomValues(new Uint8Array(n));
   return [...b].map(x => ALPHA[x % ALPHA.length]).join('');
+}
+export async function sha256Bytes(buf) {
+  const h = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
 export async function sha256(s) {
   const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -47,10 +54,10 @@ export function validDoc(d) {
 const pick = d => ({ title: String(d.title || '').trim() || '未命名信息', mode: d.mode === 'outline' ? 'outline' : 'message', text: d.text, source: typeof d.source === 'string' ? d.source.slice(0, 500) : '',
   ...(typeof d.full === 'string' && d.full && Array.isArray(d.hidden) && d.hidden.length ? { full: d.full, hidden: d.hidden } : {}) });
 
-async function rateOk(env, ip) {
+async function rateOk(env, ip, limit = RATE_PER_HOUR) {
   const key = `rl:${ip}:${Math.floor(Date.now() / 3600000)}`;
   const n = parseInt((await env.DOCS.get(key)) || '0', 10);
-  if (n >= RATE_PER_HOUR) return false;
+  if (n >= limit) return false;
   await env.DOCS.put(key, String(n + 1), { expirationTtl: 7200 });
   return true;
 }
@@ -210,6 +217,29 @@ export default {
         await env.DOCS.delete('doc:' + m[1]);
         if (old.ownerId) await removeOwned(env, old.ownerId, m[1]);
         return json({ ok: true }, 200, h);
+      }
+
+      /* 照片：內容的 SHA-256（前 40 碼）就是名字，同一張圖只存一次；讀取公開、可以長期快取 */
+      const im = path.match(/^\/api\/images\/([0-9a-f]{40})$/);
+      if (im && req.method === 'PUT') {
+        if (!h['Access-Control-Allow-Origin']) return deny();
+        const type = (req.headers.get('Content-Type') || '').split(';')[0];
+        if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) return json({ error: '只收圖片' }, 400, h);
+        const buf = await req.arrayBuffer();
+        if (!buf.byteLength || buf.byteLength > MAX_IMAGE) return json({ error: '圖片太大' }, 400, h);
+        const hash = (await sha256Bytes(buf)).slice(0, 40);
+        if (hash !== im[1]) return json({ error: '圖片內容和名字對不上' }, 400, h);
+        if (await env.DOCS.get('img:' + hash, 'arrayBuffer')) return json({ ok: true, exists: true }, 200, h);
+        const ip = req.headers.get('CF-Connecting-IP') || 'local';
+        if (!(await rateOk(env, 'img-' + ip, IMG_PER_HOUR))) return json({ error: '上傳太頻繁，請稍後再試' }, 429, h);
+        await env.DOCS.put('img:' + hash, buf, { metadata: { type } });
+        return json({ ok: true }, 201, h);
+      }
+      const ig = path.match(/^\/i\/([0-9a-f]{40})$/);
+      if (ig && (req.method === 'GET' || req.method === 'HEAD')) {
+        const { value, metadata } = await env.DOCS.getWithMetadata('img:' + ig[1], 'arrayBuffer');
+        if (!value) return new Response(null, { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
+        return new Response(req.method === 'HEAD' ? null : value, { headers: { 'Content-Type': (metadata && metadata.type) || 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable', 'Access-Control-Allow-Origin': '*' } });
       }
 
       const s = path.match(/^\/s\/([A-Za-z0-9]{6,16})$/);

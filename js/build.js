@@ -84,7 +84,41 @@ const tableBlock = lines => { const t = parseTable(lines); return { k: 'table', 
  * 整份文件 → blocks：有頁籤（@@ 行）時，每個頁籤各自判斷綱目或信息、各自排版；
  * 每個 block 帶 tab（頁籤序號，抬頭是 -1），頁籤開頭有一個 tabmark。
  */
+/** 括號原則：一句話的「（…）」被換行切開（例如「（取材自《…》」／「第十三篇）」），顯示前先接回同一段 */
+export function mendParens(lines) {
+  const out = [];
+  for (const l of lines) {
+    const prev = out.length ? out[out.length - 1] : null;
+    const t = String(l), p = prev == null ? '' : String(prev);
+    const open = (p.match(/[（(]/g) || []).length > (p.match(/[）)]/g) || []).length;
+    if (prev != null && open && /^[^（(]{0,16}[）)]/.test(t.trim()) && !/^(\||@@ |!\[)/.test(t) && !/^(\||@@ |!\[)/.test(p))
+      out[out.length - 1] = p.replace(/\s+$/, '') + t.trim();
+    else out.push(l);
+  }
+  return out;
+}
+
+/** 聯絡資訊（地址、電話、傳真、Email、網址）：用小字列出，不當內文 */
+const INFO_RE = /^(?:(?:TEL|FAX|E[-－—]?MAIL|Email|電話|傳真|地址|網址|網站|信箱|LINE(?: ID)?)\s*[：:]|https?:\/\/\S+$|www\.\S+$|[\w.+-]+@[\w-]+(?:\.[\w-]+)+$|.{0,8}[區市縣鄉鎮]?.{1,10}[路街大道](?:[一二三四五六七八九十]段)?.{0,10}號(?:\d+樓)?$)/i;
+export const isInfoLine = t => { const s = String(t || '').trim(); return [...s].length <= 60 && INFO_RE.test(s); };
+
+/** 顯示前的修補：括號接回；網址後面直接接中文就分行；「E-MAIL:」單獨一行就跟下一行的信箱接起來；英數中間的全形「－」改回「-」 */
+export function mendLines(lines) {
+  const out = [];
+  for (let l of mendParens(lines)) {
+    let t = String(l);
+    if (/^(\||@@ |!\[)/.test(t)) { out.push(l); continue; }
+    const m = t.trim().match(/^((?:https?:\/\/|www\.)[\x21-\x7e]+?)([\u3400-\u9fff].*)$/);
+    if (m) { out.push(m[1], m[2]); continue; }
+    const prev = out.length ? String(out[out.length - 1]).trim() : '';
+    if (/^(?:E[-－—]?MAIL|Email|電子信箱|信箱)\s*[：:]$/i.test(prev) && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/.test(t.trim())) { out[out.length - 1] = prev + ' ' + t.trim(); continue; }
+    out.push(l);
+  }
+  return out.map(l => (isInfoLine(l) ? String(l).replace(/(?<=[A-Za-z0-9])[－—─](?=[A-Za-z0-9])/g, '-') : l));
+}
+
 export function buildDocBlocks(lines, mode) {
+  lines = mendLines(lines);
   // 書架上以前存的文件沒有頁籤行：顯示時也試著分頁籤（存的內容不變，編輯存檔後才寫進去）
   if (!lines.some(l => TAB_RE.test(l))) {
     const auto = detectTabs(lines.map(text => ({ text, indent: null, head: 0 })));
@@ -130,6 +164,7 @@ export function buildBlocks(lines, mode) {
     if (head === 'h2' && !titled) { src.push({ k: 'msgtitle', text: t }); titled = true; continue; }
     if (head) { src.push({ k: 'heading', text: t }); continue; }
     if (isVerseLine(tp)) { src.push({ k: 'verseline', text: t }); continue; }
+    if (!head && isInfoLine(tp) && !isPoint(tp)) { src.push({ k: 'info', text: t }); continue; }
     // 「保險：…」這種子項自成一段，不讓綱目解析把它接到上一點後面
     if (isTermItem(tp) && !isPoint(tp) && !/^(讀經|總題|Scripture Reading)/.test(tp)) { src.push({ k: 'term', text: t }); continue; }
     src.push({ k: 'raw', text: t });
@@ -172,6 +207,7 @@ export function buildBlocks(lines, mode) {
       case 'table': blocks.push(tableBlock(r.lines)); break;
       case 'img': blocks.push({ k: 'img', hash: r.hash, alt: r.alt, src: r.src, level: mode === 'outline' ? lastLevel : 0, runs: [{ t: r.alt }] }); break;
       case 'tabmark': blocks.push({ k: 'tabmark', name: r.text, runs: [{ t: r.text }] }); break;
+      case 'info': blocks.push({ k: 'info', runs: [{ t: r.text }] }); break;
       case 'heading': blocks.push({ k: 'sec', level: 0, label: '', anchor: 'O' + (++sec), runs: richRuns(r.text) }); break;
       case 'point':
         if (mode === 'outline') blocks.push({ k: 'point', level: r.level, label: r.label, anchor: r.level <= 2 ? 'O' + (++sec) : '', runs: richRuns(r.text) });

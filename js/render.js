@@ -8,7 +8,7 @@ import { VERSE_COLOR } from './verse-color.js';
 const NUMCELL = /^-?[\d,]+(?:\.\d+)?%?$/;
 /** 表格：表頭可以點來排序（app.js 接手）；數字靠右 */
 export function renderTable(b, conv = t => t, attrs = '') {
-  const td = (c, tag) => `<${tag}${NUMCELL.test(c) ? ' class="num"' : ''}>${escapeHtml(conv(c))}</${tag}>`;
+  const td = (c, tag) => `<${tag}${NUMCELL.test(c) ? ' class="num"' : ''}>${linkify(c, conv)}</${tag}>`;
   const total = r => /^(小計|合計|總計|總數)$/.test(r[1] || '') || /^(小計|合計|總計|總數)$/.test(r[0] || '');
   const tots = b.rows.filter(total).length;
   const opt = tots >= 2 ? `<label class="tbl-opt"><input type="checkbox" data-hidetot> 隱藏小計、合計（共 ${tots} 列）</label>` : '';
@@ -16,9 +16,25 @@ export function renderTable(b, conv = t => t, attrs = '') {
     + `<tbody>${b.rows.map(r => `<tr${total(r) ? ' class="tot"' : ''}>${b.head.map((_, i) => td(r[i] ?? '', 'td')).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
+/* 網址、Email 變成可以點的連結（只認半形字元；結尾的標點不算進網址） */
+const URL_RE = /\b(?:https?:\/\/|www\.)[A-Za-z0-9\-._~:/?#\[\]@!$&'*+,;=%]+|[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
+export function linkify(text, conv = t => t) {
+  let out = '', last = 0;
+  for (const m of String(text).matchAll(URL_RE)) {
+    let u = m[0];
+    const trail = u.match(/[.,;:!?'\])]+$/); if (trail) u = u.slice(0, -trail[0].length);
+    if (!u || (/^www\.$/i.test(u))) continue;
+    out += escapeHtml(conv(text.slice(last, m.index)));
+    const href = u.includes('@') && !/^(https?:|www\.)/i.test(u) ? 'mailto:' + u : (/^www\./i.test(u) ? 'https://' + u : u);
+    out += `<a class="autolink" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u)}</a>`;
+    last = m.index + u.length;
+  }
+  return out + escapeHtml(conv(text.slice(last)));
+}
+
 export function renderBlocks(blocks, { conv = t => t, baseUrl = '', editor = false } = {}) {
   const run = r => {
-    let h = escapeHtml(conv(r.t));
+    let h = editor ? escapeHtml(conv(r.t)) : linkify(r.t, conv);
     if (r.italic) h = `<i>${h}</i>`;
     if (r.bold) h = `<b>${h}</b>`;
     if (r.mark) h = `<mark>${h}</mark>`;
@@ -44,6 +60,7 @@ export function renderBlocks(blocks, { conv = t => t, baseUrl = '', editor = fal
         const lab = b.label ? `<span class="lab">${escapeHtml(conv(b.label))}${pointLabelGap(b.label)}</span>` : '';
         return `<h3 class="d-sec d-pt l${lv} s${b.level || 0}"${d}${anc(b)}>${lab}<span class="pt-body">${inner}${link(b)}</span></h3>`;
       }
+      case 'info': return editor ? `<p class="d-text"${d}>${inner}</p>` : `<p class="d-info"${d}>${inner}</p>`;
       case 'ptext': return `<p class="d-ptext l${b.level || 1}"${d}>${inner}</p>`;
       case 'tabmark': return editor
         ? `<div class="d-tabmark"${d}><span class="tm-lab" contenteditable="false">頁籤</span><span class="tm-name">${escapeHtml(b.name)}</span></div>`

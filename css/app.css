@@ -361,3 +361,17 @@ html.editing-open, html.editing-open body { overflow: hidden; }
 .imgzoom img { max-width: 100%; max-height: 85vh; object-fit: contain; border-radius: 6px; }
 .imgzoom p { color: #eee; font: 500 15px var(--ui); margin: 10px 0 0; text-align: center; }
 @media print { .d-fig { break-inside: avoid; } .d-fig img { max-height: 120mm; box-shadow: none; } }
+
+/* ---- v0.12.1：不會左右超出畫面；網址、Email 可以點；「全部」頁籤選到時字看得見 ---- */
+html { overflow-x: clip; }
+@supports not (overflow: clip) { body { overflow-x: hidden; } }
+.reader-article { overflow-wrap: anywhere; }
+.reader-article a.autolink, .d-table a.autolink { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; word-break: break-all; overflow-wrap: anywhere; }
+.reader-article a.autolink:hover { text-decoration-thickness: 2px; }
+.tabbar .tab.all.on, .tabbar .tab.manage.on { color: var(--fg); }
+:root[data-theme="night"] .tabbar .tab.all.on { color: var(--gold); }
+/* 聯絡資訊：小字、緊排，像刊頭底下的一行說明 */
+.d-info { margin: 0 !important; text-indent: 0 !important; text-align: center; font: 500 .74em/1.65 var(--ui); color: var(--muted); letter-spacing: .02em; }
+.d-info + :not(.d-info) { margin-top: .9em; }
+.d-info a.autolink { color: var(--accent); }
+.reader-article .d-p, .reader-article .d-text, .reader-article .d-pt .pt-body, .reader-article .d-ptext { text-justify: inter-ideograph; }

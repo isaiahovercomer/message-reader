@@ -495,7 +495,9 @@ function drawBlocks(doc, blocks) {
     head.hidden = !headBlocks.length;
     bar.hidden = false;
     bar.innerHTML = tabBarHtml(tabs, curTab, { hidden: doc.hiddenTabs || [], owner: canEdit(doc) });
-    const on = bar.querySelector('.tab.on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+    // 目前的頁籤捲到頁籤列中間（只捲頁籤列本身；用 scrollIntoView 會把整頁往旁邊推）
+    const on = bar.querySelector('.tab.on');
+    if (on) requestAnimationFrame(() => { const a = bar.getBoundingClientRect(), b = on.getBoundingClientRect(); bar.scrollLeft += (b.left - a.left) - (a.width - b.width) / 2; });
     let show;
     if (curTab === ALL) show = blocks.filter(b => b.tab !== -1);
     else { const ti = names.indexOf(curTab); show = blocks.filter(b => b.tab === ti && b.k !== 'tabmark'); mode = (show.find(b => b.mode) || {}).mode || doc.mode; }

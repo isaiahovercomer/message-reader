@@ -126,8 +126,12 @@ export function joinGeometricLines(pages) {
       if (l.head) { alone(l.text, l.head); continue; }
       const indent = l.x0 - left >= 1.5 * ch;
       // 圖片擋在段落中間（圖旁邊的字比較短）：上一行沒有句號、這一行也不像新段落，就接回去
+      // 括號原則：上一段的「（」還沒關，這一行很快就有「）」（例如「第十三篇）」），一定是同一句，接回去
+      const inParen = cur && parenOpen(cur) && closesSoon(l.text);
       const acrossImg = pend.length && cur && !/[。！？」』：:]$/.test(cur) && !startsBlock(l.text) && !indent;
-      const newBlock = !cur || (!curFull && !acrossImg) || startsBlock(l.text) || (indent && !curPoint);
+      // 斷句原則：上一段還沒講完（結尾不是句號、問號、冒號…）、這一行也不像新段落（沒有首行縮排、不是編號），就是同一句被換行切開
+      const unfinished = cur && [...cur].length >= 26 && !/^第[一二三四五六七八九十百]+[篇章講]/.test(cur) && !/^[【〔［]/.test(l.text) && !/(?:[。！？；：:;…—]|[。！？][）」』)]|[」』])$/.test(cur) && !startsBlock(l.text) && !indent && !l.head && !isInfoish(cur) && !isInfoish(l.text);
+      const newBlock = !inParen && !unfinished && (!cur || (!curFull && !acrossImg) || startsBlock(l.text) || (indent && !curPoint));
       if (newBlock) { flush(); cur = l.text; curPoint = isPoint(l.text) || !!detectLabel(l.text, { letter: 'z', roman: 'i' }); curInd = Math.round(((l.x0 - left) / ch) * 2) / 2; }
       else cur = joinText(cur, l.text);
       const lr = localRight.get(ls.indexOf(l)) ?? right;
@@ -160,6 +164,10 @@ function fixLabelGap(l, next, ch, left) {
 const BOOK_ABBR = '(?:參)?(?:創|出|利|民|申|書|士|得|撒[上下]|王[上下]|代[上下]|拉|尼|斯|伯|詩|箴|傳|歌|賽|耶|哀|結|但|何|珥|摩|俄|拿|彌|鴻|哈|番|該|亞|瑪|太|可|路|約|徒|羅|林[前後]|加|弗|腓|西|帖[前後]|提[前後]|多|門|來|雅|彼[前後]|猶|啟)';
 const DASH_RE = new RegExp(`(?<=[\\u3400-\\u9fff，。；：、）」』])一(?=${BOOK_ABBR}[一二三四五六七八九十]*\\d|[二三四五六七八九十][一二三四五六七八九十]*\\d|\\d{1,3}(?:[～~上下節,，。]|$))`, 'g');
 const ENDS_WITH_BOOK = new RegExp(BOOK_ABBR + '$');
+/** 括號沒關（「（」比「）」多）；這一行開頭 16 字內就把它關起來 */
+const isInfoish = s => /^(?:TEL|FAX|E[-－—]?MAIL|電話|傳真|地址|網址)\s*[：:]|^https?:\/\/|^www\.|@[\w-]+\.[\w.]+$|號$/i.test(String(s).trim());
+const parenOpen = s => (String(s).match(/[（(]/g) || []).length > (String(s).match(/[）)]/g) || []).length;
+const closesSoon = t => /^[^（(\n]{0,16}[）)]/.test(String(t));
 function fixDashes(s) {
   return s.replace(DASH_RE, (m, i) => {
     const before = s.slice(Math.max(0, i - 3), i);
@@ -183,7 +191,7 @@ export function textToLines(text) {
   let cur = null, curFull = false, curInd = null;
   raw.forEach((t, i) => {
     if (!t) { if (cur) { out.push(cur); ind.push(curInd); } cur = null; curFull = false; return; }
-    if (cur && hard && curFull && !startsBlock(t)) cur = joinText(cur, t);
+    if (cur && ((hard && curFull && !startsBlock(t)) || (parenOpen(cur) && closesSoon(t)))) cur = joinText(cur, t);
     else { if (cur) { out.push(cur); ind.push(curInd); } cur = t; curInd = lead[i]; }
     curFull = hard && [...t].length >= 0.9 * L && !/[。！？」』）：:]$/.test(t);
   });

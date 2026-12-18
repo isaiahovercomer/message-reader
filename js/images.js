@@ -81,7 +81,10 @@ export async function pdfImageBoxes(page, viewport, OPS) {
       const m = mul(viewport.transform, ctm);
       const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => [m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]]);
       const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-      boxes.push({ x0: Math.max(0, Math.min(...xs)), x1: Math.min(viewport.width, Math.max(...xs)), y0: Math.max(0, Math.min(...ys)), y1: Math.min(viewport.height, Math.max(...ys)) });
+      // 原圖的像素大小（pdf.js 的參數是 [物件, 寬, 高]）：拿來算要用多細的解析度切，才不會比原檔糊
+      const pw = a && typeof a[1] === 'number' ? a[1] : (a && a[0] && a[0].width) || 0;
+      const shownW = Math.hypot(m[0], m[1]) || 1;          // 這張圖在頁面上（scale 1 的點數）有多寬
+      boxes.push({ x0: Math.max(0, Math.min(...xs)), x1: Math.min(viewport.width, Math.max(...xs)), y0: Math.max(0, Math.min(...ys)), y1: Math.min(viewport.height, Math.max(...ys)), dens: pw ? pw / shownW : 0 });
     }
   }
   // 太小的（圖示、裝飾線）、幾乎整頁的（掃描檔、底圖）不要；重疊的併成一張
@@ -90,37 +93,46 @@ export async function pdfImageBoxes(page, viewport, OPS) {
   const merged = [];
   for (const b of ok.sort((p, q) => p.y0 - q.y0 || p.x0 - q.x0)) {
     const o = merged.find(m => !(b.x0 > m.x1 - 2 || b.x1 < m.x0 + 2 || b.y0 > m.y1 - 2 || b.y1 < m.y0 + 2));
-    if (o) { o.x0 = Math.min(o.x0, b.x0); o.x1 = Math.max(o.x1, b.x1); o.y0 = Math.min(o.y0, b.y0); o.y1 = Math.max(o.y1, b.y1); } else merged.push({ ...b });
+    if (o) { o.x0 = Math.min(o.x0, b.x0); o.x1 = Math.max(o.x1, b.x1); o.y0 = Math.min(o.y0, b.y0); o.y1 = Math.max(o.y1, b.y1); o.dens = Math.max(o.dens || 0, b.dens || 0); } else merged.push({ ...b });
   }
   return merged;
 }
 
-/** 把頁面畫出來，切下每張圖，存成 JPEG（最寬 1400px） */
+/* 解析度：照原圖的像素切（跟原檔一樣細），只有超過手機畫布上限才縮；檔案控制在後端上限以內 */
+const MAX_SIDE = 4096, MAX_AREA = 16_000_000, MAX_BYTES = 2_900_000;
+async function encode(c) {
+  for (const q of [0.92, 0.86, 0.78]) {
+    const b = await new Promise(res => c.toBlob(res, 'image/jpeg', q));
+    if (b && b.size <= MAX_BYTES) return b;
+  }
+  const k = 0.75, d = document.createElement('canvas');                 // 還是太大：縮小一點再試
+  d.width = Math.round(c.width * k); d.height = Math.round(c.height * k);
+  d.getContext('2d').drawImage(c, 0, 0, d.width, d.height);
+  const b = await encode(d); d.width = d.height = 0; return b;
+}
+
+/** 切下每張圖：只畫那一塊，解析度跟原圖一樣，存成 JPEG */
 export async function cropPdfImages(page, boxes) {
   if (!boxes.length) return [];
-  const base = page.getViewport({ scale: 1 });
-  const scale = Math.min(2.5, 2000 / Math.max(1, base.width));
-  const vp = page.getViewport({ scale });
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvasContext: ctx, viewport: vp }).promise;
   const out = [];
   for (const b of boxes) {
-    const sx = b.x0 * scale, sy = b.y0 * scale, sw = (b.x1 - b.x0) * scale, sh = (b.y1 - b.y0) * scale;
-    const k = Math.min(1, 1400 / sw);
+    const w = b.x1 - b.x0, h = b.y1 - b.y0;                               // scale 1 的點數
+    let scale = Math.max(2, Math.min(8, b.dens || 2));                     // 原圖每點幾個像素；不知道就用 2 倍
+    scale = Math.min(scale, MAX_SIDE / w, MAX_SIDE / h, Math.sqrt(MAX_AREA / (w * h)));
     const c = document.createElement('canvas');
-    c.width = Math.round(sw * k); c.height = Math.round(sh * k);
-    c.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
-    const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.84));
+    c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    try {
+      await page.render({ canvasContext: ctx, viewport: page.getViewport({ scale, offsetX: -b.x0 * scale, offsetY: -b.y0 * scale }) }).promise;
+    } catch (e) { console.warn('圖片切不出來', e); c.width = c.height = 0; continue; }
+    const blob = await encode(c);
+    const cw = c.width, ch = c.height; c.width = c.height = 0;
     if (!blob) continue;
     const hash = await sha256Hex(await blob.arrayBuffer());
     await putImage(hash, blob);
-    out.push({ ...b, hash, w: c.width, h: c.height });
-    c.width = c.height = 0;
+    out.push({ ...b, hash, w: cw, h: ch });
   }
-  canvas.width = canvas.height = 0;
   return out;
 }
 
@@ -128,15 +140,15 @@ export async function cropPdfImages(page, boxes) {
 export async function storeImageBytes(bytes, type = '') {
   let blob = new Blob([bytes], { type });
   const ok = /^image\/(jpeg|png|gif|webp)$/.test(type);
-  if (!ok || bytes.byteLength > 900_000) {
+  if (!ok || bytes.byteLength > MAX_BYTES) {                // 原圖能直接放就原封不動（跟原檔一樣）
     try {
       const bm = await createImageBitmap(blob);
       if (bm.width < 40 || bm.height < 30) { bm.close && bm.close(); return null; }     // 小圖示、分隔線，不要
-      const k = Math.min(1, 1400 / bm.width);
+      const k = Math.min(1, MAX_SIDE / bm.width, MAX_SIDE / bm.height, Math.sqrt(MAX_AREA / (bm.width * bm.height)));
       const c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
       const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(bm, 0, 0, c.width, c.height);
       bm.close && bm.close();
-      const j = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.84)); c.width = c.height = 0;
+      const j = await encode(c); c.width = c.height = 0;
       if (!j) return ok ? store(blob) : null;
       blob = j;
     } catch { return ok ? store(blob) : null; }          // 瀏覽器看不懂（例如 EMF 向量圖）：能放就放，不能就略過

@@ -375,3 +375,20 @@ html { overflow-x: clip; }
 .d-info + :not(.d-info) { margin-top: .9em; }
 .d-info a.autolink { color: var(--accent); }
 .reader-article .d-p, .reader-article .d-text, .reader-article .d-pt .pt-body, .reader-article .d-ptext { text-justify: inter-ideograph; }
+
+/* ---- v0.13.0：更新內容（連結不變） ---- */
+.prog.float { position: fixed; z-index: 80; left: 50%; bottom: calc(76px + var(--safe-b, 0px)); transform: translateX(-50%); width: min(440px, calc(100% - 24px)); margin: 0; box-shadow: 0 6px 24px rgba(0, 0, 0, .22); background: var(--card); border: 1px solid var(--line); }
+.replace-body { display: flex; flex-direction: column; gap: 12px; }
+.replace-body .hint { margin: 0; }
+.replace-body .btn.wide { width: 100%; justify-content: center; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px; cursor: pointer; }
+.replace-body .btn.wide small { font: 500 12px/1.4 var(--ui); opacity: .8; word-break: break-all; }
+.replace-body .row { display: flex; gap: 8px; }
+.replace-body .row input { flex: 1; min-width: 0; }
+.replace-body textarea { width: 100%; box-sizing: border-box; margin: 8px 0; }
+.replace-body details summary { cursor: pointer; font: 600 15px var(--ui); color: var(--accent); }
+/* 書架：標題一整行，按鈕排在下面（手機上標題才不會被擠成「喜樂…」） */
+@media (max-width: 560px) {
+  .shelf-item { flex-wrap: wrap; row-gap: 8px; }
+  .shelf-item > a:first-child { flex: 1 1 100%; }
+  .shelf-item .xbtn { padding: 5px 12px; font-size: 13px; }
+}

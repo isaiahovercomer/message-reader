@@ -4,6 +4,7 @@ import { readFile, readImages, readUrl, readPasted } from './sources.js';
 import { detectMode, guessTitle, buildBlocks, buildDocBlocks, blocksToPlain } from './build.js';
 import { detectTabs, splitTabs, isTabLine, tabNames } from './tabs.js';
 import { hydrateImages } from './images.js';
+import { saveSource, getSource, dropSource } from './src-store.js';
 import { ALL, tabFromHash, rememberTab, rememberedTab, tabBarHtml, tabTocHtml, sortTable, onSwipe } from './tab-ui.js';
 import { renderBlocks } from './render.js';
 import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
@@ -153,7 +154,7 @@ function showHome() {
   $('#pastego').addEventListener('click', () => {
     const t = $('#paste').value.trim();
     if (!t) return toast('請先貼上文字');
-    finishImport(readPasted(t), { source: '貼上的文字' });
+    finishImport(readPasted(t), { source: '貼上的文字', src: { kind: 'text', text: t } });
   });
   setupInstall();
 }
@@ -166,7 +167,7 @@ function paintShelf() {
     <div class="shelf-item">
       <a href="?doc=${encodeURIComponent(d.id)}"><b>${esc(showTitle(d.title))}</b>
       <small class="hint">${esc(d.kind || '')}・${d.mode === 'outline' ? '綱目' : '信息'}・${fmtDate(d.updated || d.created)}${d.owned ? '・☁︎ 已存到我的 LINE 帳號' : ''}</small></a>
-      ${canEdit(d) ? `<a class="xbtn" href="?doc=${encodeURIComponent(d.id)}&edit=1" aria-label="編輯「${esc(showTitle(d.title))}」">✎ 編輯</a>` : '<span class="ro hint">唯讀</span>'}
+      ${canEdit(d) ? `<a class="xbtn" href="?doc=${encodeURIComponent(d.id)}&edit=1" aria-label="編輯「${esc(showTitle(d.title))}」">✎ 編輯</a><a class="xbtn" href="?doc=${encodeURIComponent(d.id)}&replace=1" aria-label="更新「${esc(showTitle(d.title))}」的內容，連結不變">↻ 更新</a>` : '<span class="ro hint">唯讀</span>'}
       <button class="xbtn" data-del="${esc(d.id)}" type="button" aria-label="從書架刪除">刪除</button>
     </div>`).join('');
   el.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
@@ -174,14 +175,19 @@ function paintShelf() {
     if (!d) return;
     const online = d.share && d.share.id && (d.owned || d.share.key);
     if (!confirm(online ? `從書架刪除「${d.title}」？\n分享出去的連結也會失效，其他裝置的書架也會拿掉。` : `從書架刪除「${d.title}」？`)) return;
-    saveLibrary(library().filter(x => x.id !== d.id)); paintShelf();
+    saveLibrary(library().filter(x => x.id !== d.id)); dropSource(d.id); paintShelf();
     if (online) api('DELETE', '/api/docs/' + d.share.id, null, d.share.key).catch(e => { console.warn(e); toast('雲端刪除失敗，稍後再試'); });
   }));
 }
 
 let busy = false;
 function progress(frac, text) {
-  const p = $('#prog'); if (!p) return;
+  let p = $('#prog');
+  if (!p) {                                                              // 閱讀頁裏更新內容：浮在畫面上
+    p = document.createElement('div'); p.id = 'prog'; p.className = 'prog float'; p.setAttribute('role', 'status');
+    p.innerHTML = '<i class="spin" aria-hidden="true"></i><span id="progtext">處理中…</span><div class="bar"><i id="progbar"></i></div>';
+    document.body.append(p);
+  }
   p.hidden = false; $('#progtext').textContent = text || '處理中…';
   $('#progbar').style.width = Math.round(Math.max(0.03, Math.min(1, frac || 0)) * 100) + '%';
 }
@@ -192,14 +198,38 @@ function fail(e) {
   alert((e && e.message) || '處理失敗，請再試一次。');
 }
 
+/** 讀原始來源（檔案、網址、貼上的文字）→ 純文字行 */
+async function readSource(src) {
+  if (src.kind === 'url') { progress(0.1, '讀取網頁內容…'); return readUrl(src.url, progress); }
+  if (src.kind === 'text') return readPasted(src.text);
+  const files = src.files;
+  progress(0.02, '讀取檔案…');
+  const imgs = files.filter(f => /^image\//.test(f.type));
+  return imgs.length > 1 && imgs.length === files.length ? readImages(imgs, progress) : readFile(files[0], progress);
+}
+const srcLabel = src => src.kind === 'url' ? src.url : src.kind === 'text' ? '貼上的文字' : (src.files.length > 1 ? `${src.files.length} 個檔案` : src.files[0].name);
+
+/** 書架上是不是已經有同一份文件（同一個檔名、同一個網址；或同標題、已經分享出去的） */
+function sameDoc(src, title) {
+  const mine = library().filter(d => canEdit(d) && !d.stub);
+  if (src.kind === 'url') return mine.find(d => d.url === src.url) || null;
+  const label = srcLabel(src);
+  if (src.kind === 'files') { const d = mine.find(d => d.source === label); if (d) return d; }
+  const t = String(title || '').trim();
+  return t ? mine.find(d => d.share && d.share.id && String(d.title || '').trim() === t) || null : null;
+}
+
 async function importFiles(files) {
   if (busy) return; busy = true;
-  try {
-    progress(0.02, '讀取檔案…');
-    const imgs = files.filter(f => /^image\//.test(f.type));
-    const r = imgs.length > 1 && imgs.length === files.length ? await readImages(imgs, progress) : await readFile(files[0], progress);
-    await finishImport(r, { source: files.length > 1 ? `${files.length} 個檔案` : files[0].name });
-  } catch (e) { fail(e); }
+  try { const src = { kind: 'files', files }; await finishImport(await readSource(src), { source: srcLabel(src), src }); }
+  catch (e) { fail(e); }
+}
+
+/** 更新現有文件的內容（換檔案、換網址、貼新文字，或用原檔照最新規則重新整理）：文件、分享連結都不變 */
+async function replaceContent(doc, src) {
+  if (busy) return; busy = true;
+  try { await finishImport(await readSource(src), { source: srcLabel(src), url: src.kind === 'url' ? src.url : '', src, target: doc.id }); }
+  catch (e) { fail(e); }
 }
 
 async function importUrl(url, { replace = false } = {}) {
@@ -210,14 +240,14 @@ async function importUrl(url, { replace = false } = {}) {
     if (!$('#prog')) { main.innerHTML = '<div id="prog" class="prog"><i class="spin" aria-hidden="true"></i><span id="progtext">讀取網頁內容…</span><div class="bar"><i id="progbar"></i></div></div>'; }
     progress(0.1, '讀取網頁內容…');
     const r = await readUrl(url, progress);
-    await finishImport(r, { source: url, url, keepUrl: replace });
+    await finishImport(r, { source: url, url, keepUrl: replace, src: { kind: 'url', url } });
   } catch (e) {
     if (replace) { busy = false; showHome(); }
     fail(e);
   }
 }
 
-async function finishImport(r, { source = '', url = '', keepUrl = false } = {}) {
+async function finishImport(r, { source = '', url = '', keepUrl = false, src = null, target = null } = {}) {
   progress(0.95, '整理排版…');
   await loadOpenCC();
   // 簡轉繁時，原文已經是正體的「台」「叁」不要被改成「臺」「叄」
@@ -240,12 +270,24 @@ async function finishImport(r, { source = '', url = '', keepUrl = false } = {}) 
     id: newId(), title: guessTitle(lines, r.title), kind: r.kind, source, url, mode,
     text: lines.join('\n'), created: Date.now(), updated: Date.now(),
   };
-  const old = url && library().find(d => d.url === url);
-  if (old) doc.id = old.id;
+  // 同一份文件：更新原來那一份（分享連結不變）。網址相同就直接更新；檔名或標題相同先問一下
+  let keep = target ? findDoc(target) : null;
+  if (!keep && src) {
+    const same = sameDoc(src, doc.title);
+    if (same && (src.kind === 'url' || confirm(`書架上已經有「${showTitle(same.title)}」${same.share && same.share.id ? '（已經分享出去）' : ''}。\n\n要用這次的內容更新原來那一份嗎？分享出去的連結不變，別人打開就是新的內容。\n\n按「取消」＝另存成一份新的文件。`))) keep = same;
+  }
+  if (keep) {
+    Object.assign(doc, { id: keep.id, created: keep.created || doc.created, share: keep.share, owned: keep.owned, received: false });
+    if (keep.titleSet) Object.assign(doc, { title: keep.title, titleSet: true });
+    if (keep.hiddenTabs) { const ns = tabNames(doc.text); doc.hiddenTabs = keep.hiddenTabs.filter(n => ns.includes(n)); }
+    if (!url && keep.url && src && src.kind !== 'url') doc.url = '';
+  }
   putDoc(doc);
+  if (src) saveSource(doc.id, src);
   progressDone();
-  openDoc(doc.id, { push: !keepUrl, keepUrl });
-  if (currentUser()) uploadOwn(doc);
+  openDoc(doc.id, { push: !keepUrl && !(keep && keep.id === currentDocId), keepUrl });
+  if (keep && keep.share && keep.share.id) { await syncShare(doc); toast('已更新內容，分享連結不變'); }
+  else if (currentUser()) uploadOwn(doc);
 }
 
 /* ================= LINE 登入與雲端書架 ================= */
@@ -379,6 +421,7 @@ let cleanupNav = () => {};
 let currentDocId = null;
 async function openDoc(id, { push = false, keepUrl = false } = {}) {
   const wantEdit = new URLSearchParams(location.search).has('edit');
+  const wantReplace = new URLSearchParams(location.search).has('replace');
   const doc = findDoc(id);
   if (!doc) { history.replaceState(null, '', location.pathname); toast('書架上找不到這一篇'); return showHome(); }
   currentDocId = id;
@@ -428,6 +471,9 @@ async function openDoc(id, { push = false, keepUrl = false } = {}) {
   if (wantEdit) {
     if (new URLSearchParams(location.search).has('edit')) history.replaceState(null, '', `?doc=${encodeURIComponent(doc.id)}`);
     openEditor(doc);
+  } else if (wantReplace) {
+    history.replaceState(null, '', `?doc=${encodeURIComponent(doc.id)}`);
+    openReplace(doc);
   }
 }
 
@@ -637,7 +683,7 @@ function mountToolbar(doc) {
       <div class="sheet-row"><span>職事用字（着、裏、甚麼…）</span>
         <div class="seg"><button type="button" data-wording="1">套用</button><button type="button" data-wording="0">照原文</button></div></div>
       <div class="sheet-grid">
-        ${canEdit(doc) ? '<button type="button" data-a="edit">編輯文字</button>' : ''}
+        ${canEdit(doc) ? '<button type="button" data-a="edit">編輯文字</button><button type="button" data-a="replace">更新內容（連結不變）</button>' : ''}
         <button type="button" data-a="html">下載閱讀頁（HTML）</button>
         <button type="button" data-a="print">列印</button>
         ${navigator.share ? '<button type="button" data-a="share">其他分享方式…</button>' : ''}
@@ -674,6 +720,7 @@ function mountToolbar(doc) {
       case 'more': openSheet(sheet.hidden); break;
       case 'close': openSheet(false); break;
       case 'edit': openSheet(false); openEditor(doc); break;
+      case 'replace': openSheet(false); openReplace(doc); break;
       case 'copy': { const ok = await copyText(blocksToPlain(await currentBlocks(doc))); toast(ok ? '已複製全文' : '複製失敗'); break; }
       case 'txt': await downloadOrShare(new Blob(['\uFEFF' + blocksToPlain(await currentBlocks(doc))], { type: 'text/plain;charset=utf-8' }), safeName(showTitle(doc.title)) + '.txt', 'text/plain;charset=utf-8'); toast('已存成 TXT'); break;
       case 'html': download(safeName(showTitle(doc.title)) + '.html', await standaloneHtml(doc), 'text/html;charset=utf-8'); openSheet(false); break;
@@ -743,7 +790,7 @@ function mountToolbar(doc) {
         break;
       }
       case 'delete':
-        if (confirm(`從書架刪除「${doc.title}」？`)) { saveLibrary(library().filter(x => x.id !== doc.id)); location.href = './'; }
+        if (confirm(`從書架刪除「${doc.title}」？`)) { saveLibrary(library().filter(x => x.id !== doc.id)); dropSource(doc.id); location.href = './'; }
         break;
     }
   };
@@ -789,6 +836,41 @@ function openEditor(doc) {
       paintArticle(doc); toast('已儲存'); syncShare(doc);
     },
   });
+}
+
+/** 更新內容：換檔案、換網址、貼新文字，或用存在這台裝置的原檔照最新規則重新整理；分享連結不變 */
+async function openReplace(doc) {
+  if (!canEdit(doc)) { toast('只有原本上傳的人可以更新內容'); return; }
+  $('#replacedlg')?.remove();
+  const stored = await getSource(doc.id);
+  const again = stored || (doc.url ? { kind: 'url', url: doc.url } : null);
+  const shared = doc.share && doc.share.id;
+  const dlg = document.createElement('div');
+  dlg.id = 'replacedlg'; dlg.className = 'tabmgr-back'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', '更新內容');
+  dlg.innerHTML = `<div class="tabmgr replace-body">
+    <h3>更新內容</h3>
+    <p class="hint">${shared ? '分享出去的連結不變，別人重新打開就是新的內容。' : '這份文件還沒分享出去；更新後還是同一份文件。'}${doc.hiddenTabs && doc.hiddenTabs.length ? '設定不分享的頁籤會保留。' : ''}</p>
+    ${again ? `<button type="button" class="btn primary wide" data-r="again">用最新規則重新整理<small>${esc(again.kind === 'url' ? '重新讀取網址' : again.kind === 'text' ? '用原本貼上的文字' : '用原本的檔案：' + again.files.map(f => f.name).join('、'))}</small></button>` : ''}
+    <label class="btn wide replace-file"><input type="file" id="rfile" accept=".pdf,.docx,.doc,.txt,.md,.html,.htm,image/*,application/pdf" multiple hidden>換一個檔案（PDF、Word、TXT、照片）</label>
+    <form id="rurl" class="row"><input type="url" placeholder="或貼上網址 https://…" inputmode="url" autocomplete="off" value="${esc(doc.url || '')}" required><button class="btn" type="submit">讀取</button></form>
+    <details><summary>或直接貼上文字</summary><textarea id="rtext" rows="6" placeholder="把新的全文貼在這裏…"></textarea><button class="btn" type="button" data-r="text">用這段文字更新</button></details>
+    ${again ? '' : '<p class="hint">這份文件的原檔沒有存在這台裝置上（較早整理的文件、或在別的裝置上傳的）。請再選一次原檔：同一個檔案放進來，照片、排版都會用最新的規則重新整理。</p>'}
+    <button type="button" class="btn" data-r="close">取消</button>
+  </div>`;
+  document.body.append(dlg);
+  const close = () => dlg.remove();
+  const go = src => { close(); replaceContent(doc, src); };
+  dlg.addEventListener('click', e => {
+    if (e.target === dlg) return close();
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    if (b.dataset.r === 'close') close();
+    if (b.dataset.r === 'again') go(again);
+    if (b.dataset.r === 'text') { const t = $('#rtext').value.trim(); if (!t) return toast('請先貼上文字'); go({ kind: 'text', text: t }); }
+  });
+  dlg.querySelector('#rfile').addEventListener('change', e => { const f = [...e.target.files]; if (f.length) go({ kind: 'files', files: f }); });
+  dlg.querySelector('#rurl').addEventListener('submit', e => { e.preventDefault(); const u = e.target.querySelector('input').value.trim(); if (u) go({ kind: 'url', url: u }); });
+  dlg.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  (dlg.querySelector('[data-r="again"]') || dlg.querySelector('.replace-file')).focus();
 }
 
 /** 下載用的單一 HTML 檔：內含樣式與文章，離線也能看、可以傳給別人 */

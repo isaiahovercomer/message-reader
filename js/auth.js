@@ -2,6 +2,7 @@
 // 登入後，自己上傳的文件記在 LINE 帳號名下，換手機或電腦登入同一個 LINE 也能看到、編輯。
 import { LIFF_ID, loadLiffSdk } from './liff-share.js';
 import { api } from './share.js';
+import { t as tr } from './i18n.js';
 
 const KEY = 'mr.session', PENDING = 'mr.loginPending';
 export function currentUser() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } }
@@ -9,7 +10,7 @@ export const loginReady = () => !!LIFF_ID;
 
 /** 按「LINE 登入」：沒登入 LINE 就轉到 LINE 登入頁，回來後 completeLogin 接著做 */
 export async function startLogin() {
-  if (!LIFF_ID) throw new Error('LINE 登入還在設定中，請稍後再試');
+  if (!LIFF_ID) throw new Error(tr('LINE 登入還在設定中，請稍後再試'));
   localStorage.setItem(PENDING, String(Date.now()));
   const liff = await loadLiffSdk();
   await liff.init({ liffId: LIFF_ID });
@@ -28,7 +29,7 @@ export async function completeLogin() {
 async function exchange(liff) {
   localStorage.removeItem(PENDING);
   const idToken = liff.getIDToken();
-  if (!idToken) throw new Error('沒有拿到 LINE 登入資料，請再試一次');
+  if (!idToken) throw new Error(tr('沒有拿到 LINE 登入資料，請再試一次'));
   const r = await api('POST', '/api/session', { idToken });
   const user = { token: r.session, name: r.me.name, picture: r.me.picture, at: Date.now() };
   localStorage.setItem(KEY, JSON.stringify(user));

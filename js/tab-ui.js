@@ -1,5 +1,6 @@
 // 閱讀頁的頁籤：頁籤列（最上面、往下捲也看得到）、網址 #t=頁籤名、左右滑動換頁籤、頁籤裏的小目錄、表格排序。
 import { escapeHtml as esc } from './text.js';
+import { t as tr } from './i18n.js';
 
 const LS_KEY = id => 'mr.tab.' + id;
 export const ALL = '__all__';
@@ -19,16 +20,16 @@ export function rememberedTab(docId, names) { try { const n = localStorage.getIt
 /** 頁籤列 HTML */
 export function tabBarHtml(tabs, cur, { hidden = [], owner = false } = {}) {
   const hide = new Set(hidden);
-  return tabs.map(t => `<button type="button" role="tab" class="tab${t.name === cur ? ' on' : ''}${hide.has(t.name) ? ' hid' : ''}" aria-selected="${t.name === cur}" data-tab="${esc(t.name)}">${hide.has(t.name) ? '<span class="lock" aria-label="不分享">🔒</span>' : ''}${esc(t.name)}</button>`).join('')
-    + `<button type="button" role="tab" class="tab all${cur === ALL ? ' on' : ''}" aria-selected="${cur === ALL}" data-tab="${ALL}">全部</button>`
-    + (owner ? '<button type="button" class="tab manage" data-tabmanage="1" aria-label="頁籤設定：分享時要不要顯示">⚙</button>' : '');
+  return tabs.map(t => `<button type="button" role="tab" class="tab${t.name === cur ? ' on' : ''}${hide.has(t.name) ? ' hid' : ''}" aria-selected="${t.name === cur}" data-tab="${esc(t.name)}">${hide.has(t.name) ? `<span class="lock" role="img" aria-label="${tr('不分享')}" title="${tr('不分享')}">🔒</span>` : ''}${esc(t.name)}</button>`).join('')
+    + `<button type="button" role="tab" class="tab all${cur === ALL ? ' on' : ''}" aria-selected="${cur === ALL}" data-tab="${ALL}">${tr('全部')}</button>`
+    + (owner ? `<button type="button" class="tab manage" data-tabmanage="1" aria-label="${tr('頁籤設定：分享時要不要顯示')}" title="${tr('頁籤設定')}">⚙</button>` : '');
 }
 
 /** 頁籤裏有兩個以上的小標題：上方放一排小目錄 */
 export function tabTocHtml(blocks, conv = t => t) {
   const secs = blocks.filter(b => b.k === 'sec' && b.anchor);
   if (secs.length < 2) return '';
-  return `<nav class="tabtoc" aria-label="這個頁籤的段落">${secs.map(b => `<button type="button" data-goto="${b.anchor}">${esc(conv((b.label ? b.label + ' ' : '') + b.runs.map(r => r.t).join('')).slice(0, 18))}</button>`).join('')}</nav>`;
+  return `<nav class="tabtoc" aria-label="${tr('這個頁籤的段落')}" lang="zh-Hant">${secs.map(b => `<button type="button" data-goto="${b.anchor}">${esc(conv((b.label ? b.label + ' ' : '') + b.runs.map(r => r.t).join('')).slice(0, 18))}</button>`).join('')}</nav>`;
 }
 
 /** 表格排序：點表頭；數字照大小，文字照筆畫；小計、合計、總計留在最下面 */

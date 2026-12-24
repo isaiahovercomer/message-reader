@@ -1,4 +1,5 @@
 // 公開閱讀頁：從綱目大點／中點做右側懸浮導覽，並支援磁性滑動選擇
+import { t as tr } from './i18n.js';
 export const NAV_MAX_ALL = 18;
 export const NAV_MAX_MAJORS = 12;
 
@@ -182,17 +183,17 @@ export function mountOutlineNav(article, { blocks, root } = {}) {
   const tip = el('div', 'onav-tip', { role: 'status', 'aria-live': 'polite' });
   tip.hidden = true;
   const track = el('div', 'onav-track');
-  const nav = el('nav', 'outline-nav', { 'aria-label': '綱目導覽' });
+  const nav = el('nav', 'outline-nav', { 'aria-label': tr('綱目導覽') });
   nav.append(track, tip);
   const host = root || article.parentNode || document.body;
-  const fab = el('button', 'onav-fab', { type: 'button', 'aria-label': '目錄', 'aria-expanded': 'false', text: '目錄' });
-  const backdrop = el('button', 'onav-backdrop', { type: 'button', 'aria-label': '關閉目錄' });
+  const fab = el('button', 'onav-fab', { type: 'button', 'aria-label': tr('目錄'), 'aria-expanded': 'false', text: tr('目錄') });
+  const backdrop = el('button', 'onav-backdrop', { type: 'button', 'aria-label': tr('關閉目錄') });
   backdrop.hidden = true;
-  const drawer = el('div', 'onav-drawer', { role: 'dialog', 'aria-label': '綱目目錄' });
+  const drawer = el('div', 'onav-drawer', { role: 'dialog', 'aria-label': tr('綱目目錄') });
   drawer.hidden = true;
   const drawerHead = el('div', 'onav-drawer-head');
-  const drawerClose = el('button', 'onav-drawer-close', { type: 'button', 'aria-label': '關閉目錄', text: '關閉' });
-  drawerHead.append(el('b', '', { text: '目錄' }), drawerClose);
+  const drawerClose = el('button', 'onav-drawer-close', { type: 'button', 'aria-label': tr('關閉目錄'), text: tr('關閉') });
+  drawerHead.append(el('b', '', { text: tr('目錄') }), drawerClose);
   const drawerList = el('div', 'onav-drawer-list', { role: 'list' });
   drawer.append(drawerHead, drawerList);
   host.append(nav, fab, backdrop, drawer);
@@ -225,7 +226,7 @@ export function mountOutlineNav(article, { blocks, root } = {}) {
   let scrubbing = false, pending = false, lastSnap = -1, startY = 0;
 
   function tipText(p) {
-    const lab = p.label || (p.kind === 'major' ? '大點' : '中點');
+    const lab = p.label || tr(p.kind === 'major' ? '大點' : '中點');
     const body = p.title || p.summary || '';
     return body ? `${lab}　${body}` : lab;
   }

@@ -1,6 +1,7 @@
 // 分享到 LINE：照「LINE網頁圖卡分享建立平台」的做法，用 LIFF 的 shareTargetPicker 把 Flex 圖卡傳到自選的群組或朋友。
 // 圖卡：預覽圖、文件標題、簡介、「開啟閱讀」「加到手機主畫面」按鈕、「轉傳給其他群組或朋友」連結。
 import { fetchShared, docLink } from './share.js';
+import { t as tr } from './i18n.js';
 
 const DEFAULT_LIFF_ID = '2012412693-VthtD7sv';   // LINE Developers「活動報名」channel 裏的 LIFF（端點 https://message-reader.pages.dev/）
 export const LIFF_ID = (() => { try { return localStorage.getItem('mr.liff') || DEFAULT_LIFF_ID; } catch { return DEFAULT_LIFF_ID; } })();
@@ -51,7 +52,7 @@ export function buildFlex(doc, id) {
 
 /** 網頁上的圖卡預覽（跟 LINE 裏看到的一樣） */
 export function cardPreview(doc, id) {
-  return `<article class="lcard">
+  return `<article class="lcard" lang="zh-Hant" aria-label="${tr('圖卡預覽')}">
     <img class="lcard-hero" src="icons/og-image.png" alt="">
     <div class="lcard-main"><p class="lcard-site">📖 主恢復信息文字閱讀</p><h2>${esc(doc.title || '信息')}</h2><p class="lcard-desc">${esc(cardDesc(doc)).replace(/\n/g, '<br>')}</p></div>
     <div class="lcard-stub"><span class="lbtn primary">開啟閱讀</span><span class="lbtn second">📲 加到手機主畫面</span><span class="lbtn link">轉傳給其他群組或朋友</span></div>
@@ -65,7 +66,7 @@ export function loadLiffSdk() {
     const s = document.createElement('script');
     s.src = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
     s.onload = () => res(window.liff);
-    s.onerror = () => { sdk = null; rej(new Error('LINE 元件載入失敗，請確認網路')); };
+    s.onerror = () => { sdk = null; rej(new Error(tr('LINE 元件載入失敗，請確認網路'))); };
     document.head.appendChild(s);
   });
   return sdk;
@@ -73,31 +74,31 @@ export function loadLiffSdk() {
 
 /** LIFF 分享頁：?share=ID（從 liff.line.me 進來時先是 ?liff.state=…，liff.init 會轉回來） */
 export async function liffShareFlow(main, { toast }) {
-  main.innerHTML = '<div class="prog"><i class="spin" aria-hidden="true"></i><span>準備 LINE 圖卡…</span></div>';
+  main.innerHTML = `<div class="prog"><i class="spin" aria-hidden="true"></i><span>${tr('準備 LINE 圖卡…')}</span></div>`;
   const liff = await loadLiffSdk();
   await liff.init({ liffId: LIFF_ID });
   const id = new URLSearchParams(location.search).get('share');
   if (!id) return false;                                   // liff.init 還在轉址
   if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return true; }
   const doc = await fetchShared(id);
-  document.title = '分享到 LINE｜' + doc.title;
+  document.title = tr('分享到 LINE｜') + doc.title;
   main.innerHTML = `
     <section class="share-page">
-      <h1 class="sec">分享到 LINE</h1>
-      <p class="hint">按下面的按鈕，選擇要傳給哪些群組或朋友（可以選好幾個）。</p>
+      <h1 class="sec">${tr('分享到 LINE')}</h1>
+      <p class="hint">${tr('按下面的按鈕，選擇要傳給哪些群組或朋友（可以選好幾個）。')}</p>
       ${cardPreview(doc, id)}
-      <button class="btn primary big" id="pick" type="button">選擇群組或朋友並傳送</button>
-      <a class="btn" href="${esc(docLink(id))}">先開啟閱讀</a>
+      <button class="btn primary big" id="pick" type="button">${tr('選擇群組或朋友並傳送')}</button>
+      <a class="btn" href="${esc(docLink(id))}">${tr('先開啟閱讀')}</a>
       <p class="hint" id="pickmsg" role="status"></p>
     </section>`;
   main.querySelector('#pick').addEventListener('click', async () => {
     const msg = main.querySelector('#pickmsg');
-    if (!liff.isApiAvailable('shareTargetPicker')) { msg.textContent = '這裏不能開啟 LINE 的群組選單，請用手機的 LINE 打開這個連結。'; return; }
+    if (!liff.isApiAvailable('shareTargetPicker')) { msg.textContent = tr('這裏不能開啟 LINE 的群組選單，請用手機的 LINE 打開這個連結。'); return; }
     try {
       const res = await liff.shareTargetPicker([buildFlex(doc, id)], { isMultiple: true });
-      if (res) { msg.textContent = '已傳送圖卡。'; toast('已傳送到 LINE'); if (liff.isInClient()) setTimeout(() => liff.closeWindow(), 1200); }
-      else msg.textContent = '沒有傳送（已取消）。';
-    } catch (e) { msg.textContent = '傳送失敗：' + (e.message || e); }
+      if (res) { msg.textContent = tr('已傳送圖卡。'); toast(tr('已傳送到 LINE')); if (liff.isInClient()) setTimeout(() => liff.closeWindow(), 1200); }
+      else msg.textContent = tr('沒有傳送（已取消）。');
+    } catch (e) { msg.textContent = tr('傳送失敗：') + (e.message || e); }
   });
   return true;
 }

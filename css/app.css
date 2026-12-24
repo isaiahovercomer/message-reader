@@ -392,3 +392,12 @@ html { overflow-x: clip; }
   .shelf-item > a:first-child { flex: 1 1 100%; }
   .shelf-item .xbtn { padding: 5px 12px; font-size: 13px; }
 }
+
+/* ---- v0.14.0：介面語言切換（中 / EN）：放在帳號按鈕左邊，手機上不擠掉標題、不左右捲 ---- */
+.brand { min-width: 0; flex: 0 1 auto; }
+.lang-toggle { flex: 0 0 auto; margin-left: auto; min-width: 44px; min-height: 36px; padding: 4px 10px; border-radius: 99px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.08); color: var(--chrome-fg); font: 600 13px var(--ui); white-space: nowrap; cursor: pointer; }
+.lang-toggle:hover { background: rgba(255,255,255,.16); }
+.lang-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.lang-toggle + .acct { margin-left: 0; flex: 0 0 auto; }
+@media (max-width: 400px) { .lang-toggle { padding: 4px 8px; } .acct-btn { max-width: 38vw; } }
+@media print { .lang-toggle { display: none !important; } }

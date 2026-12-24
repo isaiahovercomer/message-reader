@@ -1,4 +1,5 @@
 import { storeImageBytes, imgLine } from './images.js';
+import { t as tr } from './i18n.js';
 
 // 讀 Word（.docx）的文字（照片、圖片也取出來，放在原來的段落後面）：自己解 zip（瀏覽器內建 DecompressionStream），每段一行，Tab 換成全形空白
 async function inflate(bytes) {
@@ -12,7 +13,7 @@ async function unzipEntry(buf, want) {
   const u8 = new Uint8Array(buf), dv = new DataView(buf);
   let eocd = -1;
   for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) throw new Error('這不是有效的 Word 檔（.docx）');
+  if (eocd < 0) throw new Error(tr('這不是有效的 Word 檔（.docx）'));
   const n = dv.getUint16(eocd + 10, true);
   let p = dv.getUint32(eocd + 16, true);
   const dec = new TextDecoder();
@@ -27,7 +28,7 @@ async function unzipEntry(buf, want) {
       const data = u8.subarray(start, start + csize);
       if (method === 0) return data;
       if (method === 8) return inflate(data);
-      throw new Error('Word 檔的壓縮格式不支援');
+      throw new Error(tr('Word 檔的壓縮格式不支援'));
     }
     p += 46 + nl + xl + cl;
   }
@@ -36,10 +37,10 @@ async function unzipEntry(buf, want) {
 
 /** .docx → 純文字（每段一行）；numbered＝有用 Word 自動編號（壹、一… 不在文字裏） */
 export async function docxText(file) {
-  if (typeof DecompressionStream === 'undefined') throw new Error('這個瀏覽器不能直接讀 Word 檔，請另存成 PDF 再上傳');
+  if (typeof DecompressionStream === 'undefined') throw new Error(tr('這個瀏覽器不能直接讀 Word 檔，請另存成 PDF 再上傳'));
   const buf = await file.arrayBuffer();
   const xml = await unzipEntry(buf, 'word/document.xml');
-  if (!xml) throw new Error('讀不到 Word 檔的內容');
+  if (!xml) throw new Error(tr('讀不到 Word 檔的內容'));
   const doc = new DOMParser().parseFromString(new TextDecoder().decode(xml), 'application/xml');
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   // 圖片：document.xml.rels 把 r:embed 對到 word/media/…

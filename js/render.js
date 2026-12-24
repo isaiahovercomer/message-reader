@@ -3,6 +3,7 @@ import { escapeHtml } from './text.js';
 import { suppliedBlocks } from './doc.js';
 import { pointLabelGap } from './point-label.js';
 import { VERSE_COLOR } from './verse-color.js';
+import { t as tr } from './i18n.js';
 
 /** conv: 每段文字顯示前的轉換（簡體、職事用字） */
 const NUMCELL = /^-?[\d,]+(?:\.\d+)?%?$/;
@@ -11,7 +12,7 @@ export function renderTable(b, conv = t => t, attrs = '') {
   const td = (c, tag) => `<${tag}${NUMCELL.test(c) ? ' class="num"' : ''}>${linkify(c, conv)}</${tag}>`;
   const total = r => /^(小計|合計|總計|總數)$/.test(r[1] || '') || /^(小計|合計|總計|總數)$/.test(r[0] || '');
   const tots = b.rows.filter(total).length;
-  const opt = tots >= 2 ? `<label class="tbl-opt"><input type="checkbox" data-hidetot> 隱藏小計、合計（共 ${tots} 列）</label>` : '';
+  const opt = tots >= 2 ? `<label class="tbl-opt"><input type="checkbox" data-hidetot> ${tr('隱藏小計、合計（共 {n} 列）', { n: tots })}</label>` : '';
   return `${attrs.includes('contenteditable') ? '' : opt}<div class="d-table-wrap"${attrs}><table class="d-table"><thead><tr>${b.head.map((h, i) => `<th scope="col" data-c="${i}" tabindex="0" aria-sort="none">${escapeHtml(conv(h))}</th>`).join('')}</tr></thead>`
     + `<tbody>${b.rows.map(r => `<tr${total(r) ? ' class="tot"' : ''}>${b.head.map((_, i) => td(r[i] ?? '', 'td')).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
@@ -44,7 +45,7 @@ export function renderBlocks(blocks, { conv = t => t, baseUrl = '', editor = fal
   const anc = b => b.anchor
     ? ` id="${b.anchor}"` : '';
   const link = b => b.anchor
-    ? `<button type="button" class="anc" data-anchor="${b.anchor}" aria-label="複製這一段的連結" title="複製這一段的連結"></button>` : '';
+    ? `<button type="button" class="anc" data-anchor="${b.anchor}" aria-label="${tr('複製這一段的連結')}" title="${tr('複製這一段的連結')}"></button>` : '';
   return suppliedBlocks(blocks).map((b, i) => {
     const d = ` data-i="${i}" data-k="${b.k}"${b.level != null ? ` data-lv="${b.level}"` : ''}${b.added ? ' data-added="1"' : ''}`;
     const inner = b.runs.map(run).join('');
@@ -63,9 +64,9 @@ export function renderBlocks(blocks, { conv = t => t, baseUrl = '', editor = fal
       case 'info': return editor ? `<p class="d-text"${d}>${inner}</p>` : `<p class="d-info"${d}>${inner}</p>`;
       case 'ptext': return `<p class="d-ptext l${b.level || 1}"${d}>${inner}</p>`;
       case 'tabmark': return editor
-        ? `<div class="d-tabmark"${d}><span class="tm-lab" contenteditable="false">頁籤</span><span class="tm-name">${escapeHtml(b.name)}</span></div>`
+        ? `<div class="d-tabmark"${d}><span class="tm-lab" contenteditable="false">${tr('頁籤')}</span><span class="tm-name">${escapeHtml(b.name)}</span></div>`
         : `<h2 class="d-tabhead"${d}>${escapeHtml(conv(b.name))}</h2>`;
-      case 'img': return `<figure class="d-fig${b.level ? ' l' + b.level : ''}"${d}${editor ? ` contenteditable="false" data-src="${escapeHtml(b.src || '')}"` : ''}><img data-img="${b.hash}" alt="${escapeHtml(conv(b.alt || '文件裏的圖片'))}" loading="lazy" decoding="async">${b.alt ? `<figcaption>${escapeHtml(conv(b.alt))}</figcaption>` : ''}</figure>`;
+      case 'img': return `<figure class="d-fig${b.level ? ' l' + b.level : ''}"${d}${editor ? ` contenteditable="false" data-src="${escapeHtml(b.src || '')}"` : ''}><img data-img="${b.hash}" alt="${escapeHtml((b.alt ? conv(b.alt) : tr('文件裏的圖片')))}" loading="lazy" decoding="async">${b.alt ? `<figcaption>${escapeHtml(conv(b.alt))}</figcaption>` : ''}</figure>`;
       case 'table': return renderTable(b, conv, `${d}${editor ? ` contenteditable="false" data-src="${escapeHtml(b.src || '')}"` : ''}`);
       case 'verses': return `<div class="d-verses l${b.level || 0}"${d}>${inner}</div>`;
       case 'p': {

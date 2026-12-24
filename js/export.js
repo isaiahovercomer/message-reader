@@ -3,6 +3,7 @@
 import { suppliedBlocks } from './doc.js';
 import { pointLabelIndent, pointLabelGap } from './point-label.js';
 import { settings } from './store.js';
+import { t as tr } from './i18n.js';
 
 const FONT_BODY = '新細明體', FONT_TITLE = '標楷體';
 
@@ -12,7 +13,7 @@ function loadScript(src) {
   const pr = new Promise((res, rej) => {
     const s = document.createElement('script'); s.src = src;
     s.onload = res;
-    s.onerror = () => { s.remove(); SCRIPT_LOADS.delete(src); rej(new Error('Word 匯出元件載入失敗，請確認網路後再按一次')); };
+    s.onerror = () => { s.remove(); SCRIPT_LOADS.delete(src); rej(new Error(tr('Word 匯出元件載入失敗，請確認網路後再按一次'))); };
     document.head.appendChild(s);
   });
   SCRIPT_LOADS.set(src, pr);
@@ -77,7 +78,7 @@ function docxTable(D, b, { font, size = 20 } = {}) {
 export async function buildDocx(blocks, { name = '' } = {}) {
   if (!window.docx) await loadScript(new URL('../vendor/docx.iife.js', import.meta.url).href);
   const D = window.docx;
-  if (!D) throw new Error('Word 匯出元件沒有載好，請重新整理頁面後再試');
+  if (!D) throw new Error(tr('Word 匯出元件沒有載好，請重新整理頁面後再試'));
   const C = settings.get().colors;
   const CH = 240; // 12pt 一個中文字＝240 twips
   const font = (east, kind = 'body') => docxRFonts(east, { kind });
@@ -182,9 +183,9 @@ const REF_DASH = /[─－]/g;   // 這個網站用「─」，範例用「—」
 export async function buildDocxLsm(blocks, { name = '' } = {}) {
   if (!window.docx) await loadScript(new URL('../vendor/docx.iife.js', import.meta.url).href);
   const D = window.docx;
-  if (!D) throw new Error('Word 匯出元件沒有載好，請重新整理頁面後再試');
+  if (!D) throw new Error(tr('Word 匯出元件沒有載好，請重新整理頁面後再試'));
   const res = await fetch(new URL('../templates/lsm-outline.docx', import.meta.url));
-  if (!res.ok) throw new Error('範例格式檔載入失敗，請確認網路後再按一次');
+  if (!res.ok) throw new Error(tr('範例格式檔載入失敗，請確認網路後再按一次'));
   const data = await res.arrayBuffer();
   const tr = (r, extra = {}) => new D.TextRun({ text: String(r.t).replace(REF_DASH, '—'), bold: !!r.bold, italics: !!r.italic, highlight: r.mark ? 'yellow' : undefined, ...extra });
   const runs = (b, extra) => b.runs.map(r => tr(r, extra));

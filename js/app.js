@@ -11,8 +11,6 @@ import { loadOpenCC, s2t, t2s, ministryWording } from './text.js';
 import { mountOutlineNav } from './outline-nav.js';
 import { attachVerses } from './verses.js';
 import { autoOutline } from './outline-auto.js';
-import { openEditor as openRichEditor } from './editor.js';
-import { buildDocx, buildDocxLsm, downloadOrShare } from './export.js';
 import { LIFF_ID, liffShareUrl, liffShareFlow } from './liff-share.js';
 import { shareLink, shareText, lineShareUrl, unpackDoc, fetchShared, publishDoc, docLink, api } from './share.js';
 import { currentUser, startLogin, completeLogin, logout, dropSession } from './auth.js';
@@ -395,16 +393,20 @@ async function openSharedId(id) {
   const mine = library().find(d => d.share && d.share.id === id);
   // 自己的文件在這台裝置改過、還沒存上雲端：先打開自己這份
   if (mine && (mine.share.key || mine.owned) && mine.updated !== mine.share.ver) return openDoc(mine.id, { keepUrl: true });
-  main.innerHTML = `<div id="prog" class="prog"><i class="spin" aria-hidden="true"></i><span id="progtext">${t('讀取分享的信息…')}</span><div class="bar"><i id="progbar" style="width:40%"></i></div></div>`;
+  if (mine && !mine.stub) await openDoc(mine.id, { keepUrl: true, skipRefresh: true });
+  else main.innerHTML = `<div id="prog" class="prog"><i class="spin" aria-hidden="true"></i><span id="progtext">${t('讀取分享的信息…')}</span><div class="bar"><i id="progbar" style="width:40%"></i></div></div>`;
+  const cachedUpdated = mine && mine.updated;
+  const hadCachedBody = mine && !mine.stub;
   try {
     const d = await fetchShared(id, mine && mine.share && mine.share.key);
+    if (mine && findDoc(mine.id)?.updated !== cachedUpdated) return;
     const doc = mine || { id: newId(), received: true, kind: '分享連結', source: '別人分享的連結', url: '', created: Date.now() };
     Object.assign(doc, { title: d.title, mode: d.mode, text: d.full || d.text, updated: Date.now(), stub: false, stale: false });
     if (d.full) doc.hiddenTabs = d.hidden || [];                 // 上傳者本人：拿到含「不分享」頁籤的全文
     doc.share = { ...(doc.share || {}), id, ver: doc.updated, remote: d.updated };
     if (d.mine) { doc.owned = true; doc.received = false; if (doc.kind === '分享連結') doc.kind = '我的文件'; }   // LINE 登入的上傳者本人
     putDoc(doc);
-    openDoc(doc.id, { keepUrl: true });
+    if (!hadCachedBody || currentDocId === mine.id) openDoc(doc.id, { keepUrl: true });
   } catch (e) {
     console.error(e);
     if (mine) return openDoc(mine.id, { keepUrl: true });
@@ -421,13 +423,13 @@ document.addEventListener('click', e => {
 });
 let cleanupNav = () => {};
 let currentDocId = null;
-async function openDoc(id, { push = false, keepUrl = false } = {}) {
+async function openDoc(id, { push = false, keepUrl = false, skipRefresh = false } = {}) {
   const wantEdit = new URLSearchParams(location.search).has('edit');
   const wantReplace = new URLSearchParams(location.search).has('replace');
   const doc = findDoc(id);
   if (!doc) { history.replaceState(null, '', location.pathname); toast(t('書架上找不到這一篇')); return showHome(); }
   currentDocId = id;
-  if ((doc.stub || doc.stale) && doc.share && doc.share.id) {
+  if (!skipRefresh && (doc.stub || doc.stale) && doc.share && doc.share.id) {
     main.innerHTML = `<div class="prog"><i class="spin" aria-hidden="true"></i><span>${t('從雲端讀取最新內容…')}</span></div>`;
     try { await refreshFromCloud(doc); }
     catch (e) { if (doc.stub) { toast(t('雲端讀不到這一篇，請確認網路')); return showHome(); } }
@@ -599,7 +601,7 @@ function wireTabs(doc) {
     const th = e.target.closest('th[data-c]'); if (th) { sortTable(th); return; }
     if (e.target.matches('.d-fig img') && e.target.src) {                // 點照片：放大看
       const z = document.createElement('div'); z.className = 'imgzoom'; z.setAttribute('role', 'dialog'); z.setAttribute('aria-label', t('放大的圖片'));
-      z.innerHTML = `<img src="${e.target.src}" alt="${esc(e.target.alt)}">${e.target.closest('figure').querySelector('figcaption') ? `<p>${esc(e.target.alt)}</p>` : ''}`;
+      z.innerHTML = `<img src="${esc(e.target.src)}" alt="${esc(e.target.alt)}">${e.target.closest('figure').querySelector('figcaption') ? `<p>${esc(e.target.alt)}</p>` : ''}`;
       z.addEventListener('click', () => z.remove()); document.addEventListener('keydown', function k(ev) { if (ev.key === 'Escape') { z.remove(); document.removeEventListener('keydown', k); } });
       document.body.append(z); return;
     }
@@ -776,6 +778,7 @@ function mountToolbar(doc) {
         const m = document.getElementById('docxmenu'); if (m) m.hidden = true;
         toast(t('正在產生 Word…'));
         try {
+          const { buildDocx, buildDocxLsm, downloadOrShare } = await import('./export.js');
           const blob = await (a === 'docx-lsm' ? buildDocxLsm : buildDocx)(await currentBlocks(doc), { name: showTitle(doc.title) });
           await downloadOrShare(blob, safeName(showTitle(doc.title)) + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
           toast(t('已存成 Word'));
@@ -824,8 +827,9 @@ async function currentBlocks(doc) {
     ...(b.k === 'table' ? { head: b.head.map(conv), rows: b.rows.map(r => r.map(conv)) } : {}), ...(b.k === 'tabmark' ? { name: conv(b.name) } : {}) }));
 }
 
-function openEditor(doc) {
+async function openEditor(doc) {
   if (!canEdit(doc)) { toast(t('這是別人分享的信息，只有原本上傳的人可以編輯')); return; }
+  const { openEditor: openRichEditor } = await import('./editor.js');
   openRichEditor(doc, {
     toast,
     onSave: ({ text, title, titleSet }) => {

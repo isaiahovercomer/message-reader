@@ -401,3 +401,9 @@ html { overflow-x: clip; }
 .lang-toggle + .acct { margin-left: 0; flex: 0 0 auto; }
 @media (max-width: 400px) { .lang-toggle { padding: 4px 8px; } .acct-btn { max-width: 38vw; } }
 @media print { .lang-toggle { display: none !important; } }
+
+/* 觸控操作保留足夠的點按空間。 */
+.lang-toggle, .seg button, .ed-tools button, .ed-find button, .tabtoc button { min-height: 44px; }
+.tools > button.ic { width: 44px; height: 44px; min-height: 44px; }
+.shelf-item > a, .shelf-item .xbtn { min-height: 44px; display: inline-flex; align-items: center; }
+.shelf-item > a:first-child { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; }

@@ -1,9 +1,6 @@
 // 讀入來源：PDF、Word（.docx）、TXT／Markdown、HTML、圖片、網址、貼上的文字 → { lines, title, kind }
-import { docxText } from './docx-read.js';
 import { t as tr } from './i18n.js';
 import { joinGeometricLines, textToLines, markdownToLines, htmlToLines, normalizeLine } from './clean.js';
-import { ocrImage, ocrLoaded } from './ocr.js';
-import { pageTables } from './pdf-table.js';
 import { pdfImageBoxes, cropPdfImages, imgLine } from './images.js';
 
 let pdfLoading;
@@ -59,7 +56,7 @@ function pdfPageLines(content, viewport) {
 /**
  * 一頁 PDF → 行：數字表格換成 Markdown 表格行；字比內文大的短行標上 head（字級倍數），之後拿來分頁籤。
  */
-function pdfPage(content, viewport, imgs = []) {
+function pdfPage(content, viewport, imgs = [], pageTables) {
   const all = content.items.filter(it => it.str && it.str.trim()).map(it => {
     const t = it.transform; const h = Math.hypot(t[2], t[3]) || it.height || 10;
     return { s: it.str, x: t[4], y: viewport.height - t[5], h, w: it.width || h * it.str.length, it };
@@ -105,7 +102,7 @@ function pdfPage(content, viewport, imgs = []) {
 const OCR_NOTE = () => tr('第一次辨識要先下載辨識模型（約 45MB），請稍候；之後就不用再下載。');
 
 async function readPdf(file, progress) {
-  const pdfjs = await pdfLib();
+  const [{ pageTables }, pdfjs] = await Promise.all([import('./pdf-table.js'), pdfLib()]);
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const pages = [];
   let ocrPages = 0;
@@ -116,11 +113,12 @@ async function readPdf(file, progress) {
     let imgs = [];
     try { imgs = await cropPdfImages(page, await pdfImageBoxes(page, viewport, pdfjs.OPS)); }
     catch (e) { console.warn('圖片切不出來', e); }
-    const lines = pdfPage(await page.getTextContent(), viewport, imgs);
+    const lines = pdfPage(await page.getTextContent(), viewport, imgs, pageTables);
     const chars = lines.reduce((n, l) => n + l.text.replace(/\s/g, '').length, 0);
     if (chars >= 24) { pages.push({ lines }); continue; }
     // 掃描頁：畫成圖再 OCR
     ocrPages++;
+    const { ocrImage, ocrLoaded } = await import('./ocr.js');
     progress((i - 1) / pdf.numPages, tr('第 {i}／{n} 頁是掃描圖，用 OCR 辨識中…', { i, n: pdf.numPages }) + (ocrLoaded() ? '' : OCR_NOTE()));
     const scale = Math.min(2.5, 1800 / Math.max(1, viewport.width));
     const vp = page.getViewport({ scale });
@@ -156,6 +154,7 @@ export async function readFile(file, progress = () => {}) {
   }
   if (ext === 'docx') {
     progress(0.3, tr('讀取 Word 檔'));
+    const { docxText } = await import('./docx-read.js');
     const { lines: paras, indents: pin } = await docxText(file);
     const lines = [], indents = [];
     paras.forEach((p, i) => p.split('\n').forEach((part, j) => { const t = normalizeLine(part); if (t) { lines.push(t); indents.push(j ? null : pin[i]); } }));
@@ -163,6 +162,7 @@ export async function readFile(file, progress = () => {}) {
   }
   if (ext === 'doc') throw new Error(tr('舊版 Word（.doc）讀不到，請在 Word 另存成 .docx 或 PDF 再選一次。'));
   if (/^image\//.test(type) || /^(png|jpe?g|webp|bmp|gif|heic)$/.test(ext)) {
+    const { ocrImage, ocrLoaded } = await import('./ocr.js');
     progress(0.2, tr('用 OCR 辨識圖片文字…') + (ocrLoaded() ? '' : OCR_NOTE()));
     const lines = joinGeometricLines([{ lines: await ocrImage(file) }]);
     return { lines, indents: lines.indents, title: baseName(name), kind: '圖片（OCR）' };
@@ -184,6 +184,7 @@ export async function readFile(file, progress = () => {}) {
 
 /** 好幾張圖片（例如手機拍的綱目照片）一起辨識，依選取順序接成一份 */
 export async function readImages(files, progress = () => {}) {
+  const { ocrImage, ocrLoaded } = await import('./ocr.js');
   const pages = [];
   for (let i = 0; i < files.length; i++) {
     progress(i / files.length, tr('辨識第 {i}／{n} 張圖片…', { i: i + 1, n: files.length }) + (ocrLoaded() ? '' : OCR_NOTE()));
